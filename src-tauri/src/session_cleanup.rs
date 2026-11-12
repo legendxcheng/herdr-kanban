@@ -10,6 +10,17 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Pane {
+    pub target: Target,
+    pub tab_id: String,
+}
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Discovery {
+    pub panes: Vec<Pane>,
+    pub failures: Vec<crate::agent_status::DiscoveryFailure>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub machine: String,
     pub workspace: String,
@@ -38,7 +49,8 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
       CREATE TABLE IF NOT EXISTS session_cleanup_items(id TEXT PRIMARY KEY,batch_id TEXT NOT NULL REFERENCES session_cleanup_batches(id),target_json TEXT NOT NULL,
         machine TEXT NOT NULL,workspace TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',runtime_json TEXT,owner_task TEXT,warning TEXT NOT NULL DEFAULT '');
       CREATE INDEX IF NOT EXISTS session_cleanup_batch ON session_cleanup_items(batch_id);
-      CREATE TABLE IF NOT EXISTS session_cleanup_idle_releases(batch_id TEXT NOT NULL,ordinal INTEGER NOT NULL,item_id TEXT NOT NULL,PRIMARY KEY(batch_id,ordinal));")
+      CREATE TABLE IF NOT EXISTS session_cleanup_idle_releases(batch_id TEXT NOT NULL,ordinal INTEGER NOT NULL,item_id TEXT NOT NULL,PRIMARY KEY(batch_id,ordinal));
+      CREATE TABLE IF NOT EXISTS session_cleanup_item_tabs(item_id TEXT PRIMARY KEY REFERENCES session_cleanup_items(id),tab_id TEXT);")
 }
 pub fn recover(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("UPDATE session_resources SET state='unknown',error='session_cleanup.interrupted' WHERE state='releasing';
@@ -134,7 +146,7 @@ impl Workflow {
     }
     fn new_cleanup_batch(
         &self,
-        items: &[(Target, String, String)],
+        items: &[(Target, String, String, Option<String>)],
         scopes: &[Scope],
     ) -> Result<Batch, String> {
         let id = uuid::Uuid::new_v4().to_string();
@@ -149,7 +161,7 @@ impl Workflow {
             ],
         )
         .map_err(err)?;
-        for (target, machine, workspace) in items {
+        for (target, machine, workspace, tab) in items {
             let (state, error, owner) = match self.cleanup_check(&tx, target, None) {
                 Ok(owner) => ("ready", String::new(), owner),
                 Err(error) => ("protected", error, None),
@@ -160,7 +172,11 @@ impl Workflow {
                 target,
                 "discovered",
             )?;
-            tx.execute("INSERT INTO session_cleanup_items(id,batch_id,target_json,machine,workspace,state,error,owner_task) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![uuid::Uuid::new_v4().to_string(),id,serde_json::to_string(target).map_err(err)?,machine,workspace,state,error,owner]).map_err(err)?;
+            let item = uuid::Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO session_cleanup_items(id,batch_id,target_json,machine,workspace,state,error,owner_task) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![item,id,serde_json::to_string(target).map_err(err)?,machine,workspace,state,error,owner]).map_err(err)?;
+            // NULL is an explicit individual-resource operation. An absent row is
+            // a legacy preview and must be rescanned before issuing another close.
+            tx.execute("INSERT INTO session_cleanup_item_tabs VALUES(?1,?2)", params![item,tab]).map_err(err)?;
         }
         tx.commit().map_err(err)?;
         drop(db);
@@ -184,13 +200,8 @@ impl Workflow {
             let result = (|| {
                 let adapter = crate::machine_routing::adapter(&self.db, &self.herdr, &machine.id)?;
                 let workspaces = adapter.workspaces()?;
-                let ids = workspaces.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
-                let mut discoveries = adapter.discover_agent_batch(&ids)?;
                 for workspace in workspaces {
-                    match discoveries
-                        .remove(&workspace.id)
-                        .unwrap_or_else(|| Err("herdr.invalid_response".into()))
-                    {
+                    match adapter.kanban_cleanup_panes(&workspace.id) {
                         Ok(discovery) => {
                             for failure in discovery.failures {
                                 scopes.push(Scope {
@@ -199,20 +210,21 @@ impl Workflow {
                                     error: format!("{}: {}", failure.pane_id, failure.error),
                                 });
                             }
-                            for target in discovery.targets {
-                                if target.agent != "shell" && !target.agent.is_empty() {
-                                    if target.machine_id != machine.id
-                                        || target.session != adapter.session()
-                                        || target.workspace_id != workspace.id
-                                    {
-                                        return Err("binding.identity_changed".into());
-                                    }
-                                    items.push((
-                                        target,
-                                        machine.name.clone(),
-                                        workspace.name.clone(),
-                                    ));
+                            for pane in discovery.panes {
+                                let target = pane.target;
+                                if target.machine_id != machine.id
+                                    || target.session != adapter.session()
+                                    || target.workspace_id != workspace.id
+                                    || pane.tab_id.is_empty()
+                                {
+                                    return Err("binding.identity_changed".into());
                                 }
+                                items.push((
+                                    target,
+                                    machine.name.clone(),
+                                    workspace.name.clone(),
+                                    Some(pane.tab_id),
+                                ));
                             }
                         }
                         Err(error) => scopes.push(Scope {
@@ -426,6 +438,9 @@ impl Workflow {
             self.finish_session_cleanup_item(item, "absent")?;
             return Ok(());
         }
+        let tab: Option<String> = self.db.lock().map_err(err)?.query_row(
+            "SELECT tab_id FROM session_cleanup_item_tabs WHERE item_id=?1", [&item.id], |r| r.get(0),
+        ).optional().map_err(err)?.ok_or("cleanup.stale")?;
         let mut runtime = adapter.capture_runtime(target)?;
         let prior: Option<String> = self
             .db
@@ -458,11 +473,10 @@ impl Workflow {
             return Err("binding.identity_changed".into());
         }
         // Session discovery is best-effort for cleanup, never a close prerequisite.
-        let session = adapter
-            .session_id(target)
-            .ok()
-            .flatten()
-            .filter(|s| uuid::Uuid::parse_str(s).is_ok());
+        let conversation = !target.agent.is_empty() && target.agent != "shell";
+        let session = if conversation {
+            adapter.session_id(target).ok().flatten().filter(|s| uuid::Uuid::parse_str(s).is_ok())
+        } else { None };
         if let Some(session) = session {
             let db = self.db.lock().map_err(err)?;
             let owner = self.cleanup_check(&db, target, Some(&item.id))?;
@@ -472,7 +486,7 @@ impl Workflow {
                       SELECT t.id,?2,COALESCE(d.cwd,p.root_path),?3,?4 FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN task_working_directories d ON d.task_id=t.id WHERE t.id=?1
                       ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,session,chrono::Utc::now().to_rfc3339(),target.machine_id]).map_err(err)?;
             }
-        } else {
+        } else if conversation {
             self.db.lock().map_err(err)?.execute("UPDATE session_cleanup_items SET warning='session_cleanup.history_unavailable' WHERE id=?1",[&item.id]).map_err(err)?;
         }
         crate::session_resources::save_runtime(&*self.db.lock().map_err(err)?, &runtime)?;
@@ -484,7 +498,7 @@ impl Workflow {
                 params![item.id, serde_json::to_string(&runtime).map_err(err)?],
             )
             .map_err(err)?;
-        let result = adapter.close_runtime(&runtime, &|| {
+        let check = || {
             let mut db = self.db.lock().map_err(err)?;
             let tx = db.transaction().map_err(err)?;
             self.cleanup_check(&tx, target, Some(&item.id))?;
@@ -495,7 +509,12 @@ impl Workflow {
             )
             .map_err(err)?;
             tx.commit().map_err(err)
-        });
+        };
+        let result = if let Some(tab) = tab {
+            adapter.close_kanban_runtime(&runtime, &tab, &check)
+        } else {
+            adapter.close_runtime(&runtime, &check)
+        };
         match result {
             Ok(()) => {
                 self.item_state(item, "unknown", "session_cleanup.awaiting_exit")?;
@@ -677,6 +696,7 @@ impl Workflow {
                 target.clone(),
                 target.machine_id.clone(),
                 target.workspace_id.clone(),
+                None,
             )],
             &[],
         )
@@ -694,6 +714,7 @@ impl Workflow {
                 resource.target.clone(),
                 resource.target.machine_id.clone(),
                 resource.target.workspace_id.clone(),
+                None,
             )],
             &[],
         )?;

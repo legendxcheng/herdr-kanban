@@ -41,6 +41,8 @@ pub(crate) use codex_submit::scripted_first_prompt;
 mod idle_cleanup;
 #[path = "herdr_runtime.rs"]
 mod runtime;
+#[path = "herdr_session_cleanup.rs"]
+mod session_cleanup;
 #[path = "herdr_workspace_terminal.rs"]
 mod workspace_terminal;
 #[path = "herdr_agent_discovery.rs"]
@@ -164,6 +166,12 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| "herdr.invalid_response".into())
 }
 impl Herdr for Cli {
+    fn kanban_cleanup_panes(&self, workspace: &str) -> Result<crate::session_cleanup::Discovery, String> {
+        self.scan_kanban_cleanup(workspace)
+    }
+    fn close_kanban_runtime(&self, runtime: &crate::runtime_processes::Runtime, tab: &str, check: &dyn Fn() -> Result<(), String>) -> Result<(), SendError> {
+        self.runtime_close_scoped(runtime, Some(tab), check)
+    }
     fn capture_runtime(&self,target:&Target)->Result<crate::runtime_processes::Runtime,String>{self.runtime_capture(target)}
     fn runtime_absent(&self,runtime:&crate::runtime_processes::Runtime)->Result<bool,String>{self.runtime_gone(runtime)}
     fn close_runtime(&self,runtime:&crate::runtime_processes::Runtime,check:&dyn Fn()->Result<(),String>)->Result<(),SendError>{self.runtime_close(runtime,check)}

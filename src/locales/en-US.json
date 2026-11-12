@@ -3,7 +3,7 @@
   "session_cleanup.history_unavailable": "No resume locator was found for this instance; existing disk history is retained.",
   "session_cleanup.retry": "Verify and retry remaining targets",
   "session_cleanup.title": "Clean up unbound sessions",
-  "session_cleanup.message": "Scope: all Workspaces on connected computers. Keep InProgress-bound sessions and ordinary shells. Confirmation closes all other listed Agents, including working sessions. Conversation history on disk is retained.",
+  "session_cleanup.message": "Scan the kanban Tab in every Workspace on connected computers. Keep panes bound to InProgress tasks or still starting. Confirmation closes the remaining listed panes, including working sessions and shells. Other Tabs are outside the scan. Conversation history on disk is retained.",
   "session_cleanup.count": "Close {count} sessions; {working} are working, blocked, or have unknown status.",
   "session_cleanup.result": "Released {closed}; kept/skipped {skipped}; failed {failed}; unverified {unknown}.",
   "session_cleanup.unscanned": "These scopes were not fully scanned and are not reported as cleaned:",

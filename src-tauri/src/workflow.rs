@@ -52,6 +52,12 @@ pub(crate) fn ensure_project_target(
 }
 
 pub trait Herdr: Send + Sync {
+    fn kanban_cleanup_panes(&self, _workspace: &str) -> Result<crate::session_cleanup::Discovery, String> {
+        Err("flow.unsupported".into())
+    }
+    fn close_kanban_runtime(&self, _runtime: &crate::runtime_processes::Runtime, _tab: &str, _check: &dyn Fn() -> Result<(), String>) -> Result<(), SendError> {
+        Err(SendError { message: "flow.unsupported".into(), uncertain: false })
+    }
     fn capture_runtime(&self, target: &Target) -> Result<crate::runtime_processes::Runtime,String> { Ok(crate::runtime_processes::Runtime {target:self.validate(&target.workspace_id,target)?,processes:vec![],receipt_ids:vec![]}) }
     fn runtime_absent(&self, runtime: &crate::runtime_processes::Runtime) -> Result<bool,String> { self.cleanup_target_absent(&runtime.target) }
     fn close_runtime(&self, runtime: &crate::runtime_processes::Runtime, check: &dyn Fn()->Result<(),String>) -> Result<(),SendError> {

@@ -8,8 +8,23 @@ struct Fake {
     uncertain: Mutex<bool>,
     retain: Mutex<bool>,
     verify_block: Mutex<Option<Arc<(std::sync::Barrier, std::sync::Barrier)>>>,
+    outside_kanban: Mutex<std::collections::HashSet<String>>,
 }
 impl Herdr for Fake {
+    fn kanban_cleanup_panes(&self, workspace: &str) -> Result<Discovery, String> {
+        Ok(Discovery {
+            panes: self.targets.lock().unwrap().iter()
+                .filter(|t| t.workspace_id == workspace && !self.outside_kanban.lock().unwrap().contains(&t.pane_id))
+                .map(|target| Pane { target: target.clone(), tab_id: "kanban-tab".into() }).collect(),
+            failures: vec![],
+        })
+    }
+    fn close_kanban_runtime(&self, runtime: &Runtime, tab: &str, check: &dyn Fn() -> Result<(), String>) -> Result<(), SendError> {
+        if tab != "kanban-tab" || self.outside_kanban.lock().unwrap().contains(&runtime.target.pane_id) {
+            return Err(SendError { message: "cleanup.changed".into(), uncertain: false });
+        }
+        self.close_runtime(runtime, check)
+    }
     fn workspaces(&self) -> Result<Vec<crate::projects::Workspace>, String> {
         Ok(vec![crate::projects::Workspace {
             id: "w1".into(),
@@ -106,7 +121,7 @@ fn bind(app: &Workflow, t: &Target) {
     app.db.lock().unwrap().execute("INSERT INTO task_bindings(task_id,machine_id,session,pane_id,target_json,state) VALUES('t','local','default',?1,?2,'valid')",params![t.pane_id,serde_json::to_string(t).unwrap()]).unwrap();
 }
 #[test]
-fn global_confirmation_closes_working_unbound_agents_but_preserves_inprogress_and_shells() {
+fn global_confirmation_closes_unbound_agents_and_shells_but_preserves_inprogress() {
     let (app, fake) = fixture();
     let bound = target("bound");
     bind(&app, &bound);
@@ -117,18 +132,18 @@ fn global_confirmation_closes_working_unbound_agents_but_preserves_inprogress_an
         .unwrap()
         .extend([bound, target("orphan"), shell]);
     let batch = app.preview_session_cleanup().unwrap();
-    assert_eq!(batch.items.len(), 2);
+    assert_eq!(batch.items.len(), 3);
     assert!(fake.closed.lock().unwrap().is_empty());
     fake.targets.lock().unwrap().push(target("later"));
     let report = app.execute_session_cleanup(&batch.id).unwrap();
     assert_eq!(
         report.items.iter().filter(|i| i.state == "closed").count(),
-        1
+        2
     );
-    assert_eq!(*fake.closed.lock().unwrap(), ["orphan"]);
+    assert_eq!(*fake.closed.lock().unwrap(), ["orphan", "shell"]);
     assert!(app.binding("t").unwrap().target.is_some());
     app.execute_session_cleanup(&batch.id).unwrap();
-    assert_eq!(fake.closed.lock().unwrap().len(), 1);
+    assert_eq!(fake.closed.lock().unwrap().len(), 2);
 }
 #[test]
 fn binding_after_preview_protects_the_target() {
@@ -139,6 +154,44 @@ fn binding_after_preview_protects_the_target() {
     bind(&app, &t);
     let report = app.execute_session_cleanup(&batch.id).unwrap();
     assert_eq!(report.items[0].state, "skipped");
+    assert!(fake.closed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn global_scan_excludes_other_tabs_and_rechecks_moved_panes_before_close() {
+    let (app, fake) = fixture();
+    fake.targets.lock().unwrap().extend([target("outside"), target("moved"), target("orphan")]);
+    fake.outside_kanban.lock().unwrap().insert("outside".into());
+    let batch = app.preview_session_cleanup().unwrap();
+    assert_eq!(batch.items.len(), 2);
+    fake.outside_kanban.lock().unwrap().insert("moved".into());
+    let result = app.execute_session_cleanup(&batch.id).unwrap();
+    assert_eq!(*fake.closed.lock().unwrap(), ["orphan"]);
+    assert_eq!(result.items.iter().find(|i| i.target.pane_id == "moved").unwrap().error, "cleanup.changed");
+}
+
+#[test]
+fn done_and_todo_bindings_do_not_protect_kanban_panes() {
+    for status in ["done", "todo"] {
+        let (app, fake) = fixture();
+        let t = target(status);
+        bind(&app, &t);
+        app.db.lock().unwrap().execute("UPDATE tasks SET status=?1", [status]).unwrap();
+        fake.targets.lock().unwrap().push(t);
+        let batch = app.preview_session_cleanup().unwrap();
+        assert_eq!(app.execute_session_cleanup(&batch.id).unwrap().items[0].state, "closed");
+        assert_eq!(*fake.closed.lock().unwrap(), [status]);
+    }
+}
+
+#[test]
+fn legacy_previews_without_tab_evidence_require_rescanning() {
+    let (app, fake) = fixture();
+    fake.targets.lock().unwrap().push(target("legacy"));
+    let batch = app.preview_session_cleanup().unwrap();
+    app.db.lock().unwrap().execute("DELETE FROM session_cleanup_item_tabs", []).unwrap();
+    let result = app.execute_session_cleanup(&batch.id).unwrap();
+    assert_eq!(result.items[0].error, "cleanup.stale");
     assert!(fake.closed.lock().unwrap().is_empty());
 }
 #[test]
@@ -296,7 +349,7 @@ fn interrupted_batch_survives_real_sqlite_reopen_without_replaying_close() {
 }
 
 #[test]
-fn agent_in_a_workspace_terminal_is_cleaned_and_locator_is_reset() {
+fn kanban_pane_with_a_stale_workspace_terminal_locator_is_cleaned_and_locator_is_reset() {
     let (app, fake) = fixture();
     let t = target("ordinary-agent");
     fake.targets.lock().unwrap().push(t.clone());
