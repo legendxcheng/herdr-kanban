@@ -207,8 +207,9 @@ body {
 .card-wrapper.dragging { opacity: 0.35; }
 
 /* ── Task cards ─────────────────────────────────────────────────────────────── */
-.task-card { background: var(--surface); border: 1px solid #353535; border-radius: var(--radius-sm); padding: 8px 10px; min-height: 80px; box-shadow: 0 2px 3px #0001; transition: border-color 140ms, background 140ms; }
-.task-card:hover { border-color: #5a5a5a; background: #202020; }
+/* Workspace tint stays consistent across columns, selection and source-label visibility. */
+.task-card { background: color-mix(in srgb, var(--workspace-color) 16%, var(--surface)); border: 1px solid #353535; border-radius: var(--radius-sm); padding: 8px 10px; min-height: 80px; box-shadow: 0 2px 3px #0001; transition: border-color 140ms, background 140ms; }
+.task-card:hover { border-color: #5a5a5a; background: color-mix(in srgb, var(--workspace-color) 18%, #202020); }
 .task-card.status-in_progress { border-color: #e5b56730; }
 .task-card.status-done { border-color: #3ecf8e25; }
 

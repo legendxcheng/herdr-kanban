@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type CSSProperties } from "react";
 import type { Task } from "./types";
 import * as api from "./api";
 import { notify } from "./Toast";
@@ -32,6 +32,7 @@ interface TaskCardProps {
 }
 
 export function TaskCard({ task, source, agentStatus, agentPresentation, recovery, onChanged, onRemoved, onEditTask, onDispatchTask, onRecover, onSelect, selected, busy, removing, onComplete, onStart, onFlowRecover, onViewPrompt, onReset }: TaskCardProps) {
+  const workspaceStyle = { "--workspace-color": identityColor("workspace", task.project_id) } as CSSProperties;
   const archivingRef = useRef(false);
   const deletingRef = useRef(false);
   const retryingTitleRef = useRef(false);
@@ -118,7 +119,7 @@ export function TaskCard({ task, source, agentStatus, agentPresentation, recover
   }
 
   return (
-    <div className={`task-card status-${taskColumn(task)}${selected ? " selected" : ""}`} onClick={onSelect}>
+    <div className={`task-card status-${taskColumn(task)}${selected ? " selected" : ""}`} style={workspaceStyle} onClick={onSelect}>
       {!compact && source && <div className="summary-card-source" title={sourceLabel}>{sourceContent}</div>}
       <div className="task-heading">
         <div className="task-header" role={onSelect ? "button" : undefined} tabIndex={onSelect ? 0 : undefined}

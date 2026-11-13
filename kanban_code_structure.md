@@ -1,5 +1,7 @@
 # Kanban 代码结构与关键流程分析
 
+更新日期：2026-11-13（Workspace 任务卡片底色）。任务卡片按所属 Project ID 复用稳定身份色，普通看板及 All Tasks 的三列使用统一柔和底色；悬停轻微提亮，选中描边及状态语义保持。48 项相关前端测试、生产构建及浏览器隔离组件视觉检查通过，未执行原生桌面验收或重新打包安装，详见 3.1。
+
 更新日期：2026-11-12（kanban Tab 反向扫描清理）。全局清理从本机及已登记 SSH 电脑各 Workspace 的唯一 `kanban` Tab 枚举全部 Pane，再反查 InProgress 绑定。未绑定、仅绑定 Todo／Done 任务及退回 shell 的窗口均可进入关闭清单；正在启动／写入的窗口暂缓，其他 Tab 不参与扫描。关闭前在执行电脑重查原 Tab、窗口和进程身份。实现与实际验证边界见[反向扫描验证](docs/verification/2026-11-12-kanban-tab-cleanup.md)。
 
 更新日期：2026-11-12（Session 资源跟踪与全局清理，GitHub #53–#60）。独立于任务卡片的运行资源记录及侧栏全局“清理未绑定会话”入口已经实现，扫描资格以本日后续反向扫描规则为准。删除后的后台关闭、进程身份核验、持久化批次及显式重试见下方新增章节；此前实现与验证记录见[Session 清理验证](docs/verification/2026-11-12-session-cleanup.md)。
@@ -456,6 +458,10 @@ flowchart TD
 表单草稿只存在内存里，任务编辑没有自动保存。Todo 右侧编辑在用户切换任务/Workspace、隐藏当前 Workspace、关闭面板及启动/派发前提示处理未保存修改；刷新或退出应用仍不持久化未保存草稿。其他状态编辑弹窗沿用原取消行为。“保存提示词”和“派发提示词”是两个独立动作，派发读取卡片中已保存的 `prompt_json`。
 
 ### 3.1 样式与交互实现
+
+2026-11-13 Workspace 卡片底色：`TaskCard` 直接以 `task.project_id` 调用 `identityColor("workspace", ...)`，通过卡片根节点的 `--workspace-color` 传入 CSS；不依赖仅 All Tasks 才传入的 `source`，因此普通看板、隐藏来源和窄栏均保持同一身份色。`App.css` 以 `color-mix(in srgb, ...)` 将身份色按 16% 混入 `--surface`，悬停按 18% 混入 `#202020`；三列底色一致，原有状态边框、Agent 状态灯、优先级及选中绿色描边继续沿用。复用原本机颜色偏好，不新增 IPC、数据库字段或迁移。
+
+本次验证：`identityColors`、`compact_cards`、`summary`、`selection`、`summary_interactions` 共 48 项测试通过，`npm run build`（含 TypeScript）通过，保留原有大 chunk 提示。浏览器以真实 `TaskCard` 和 CSS、独立样例数据检查六个 Workspace × 三列共 18 张卡片：跨列及页面刷新同色；180px 窄卡片无横向溢出，6 张进行中卡片来源按原规则隐藏；主动隐藏来源后仍保留底色；选中且悬停时保留 workspace 色调与绿色描边。样例标题与常态底色最低对比度约 7.42:1。预览、截图及测量记录位于 `.scratch/workspace-card-tints/`。组件测试模拟 IPC，浏览器预览无后端调用，不代表原生 Tauri/WebView2、真实 Herdr 或不同系统 DPI 验收；未重新打包安装。
 
 2026-10-29 身份颜色：`identityColors.ts` 统一为 `machine` 和 `workspace` 两个命名空间分配颜色，分别以 Machine ID（本机为 `local`）及本地 Project ID 为键。首次使用优先分配该命名空间未用的 12 色调色板，超出后生成 HSL 色值；已有颜色不重排。映射以实际颜色字符串保存在 `localStorage` 的 `kanban.identityColors.v1`，读取校验、存储异常时保留本次运行的内存映射。不删除隐藏项目映射，因此重新显示仍同色；跨机同名 Workspace 由不同 Project ID 隔离。清除应用 WebView 偏好会重新分配，颜色不跨安装同步；大量身份虽色值不同，视觉上仍可能相近。
 
