@@ -117,7 +117,7 @@ fn live_original_terminal_recovery_local_or_ssh() {
                 .find(|t| {
                     t.pane_id == original.pane_id
                         && t.terminal_id == original.terminal_id
-                        && t.agent == "codex"
+                        && crate::workflow::is_codex(t)
                         && matches!(t.status.as_str(), "idle" | "done")
                 })
             {
@@ -203,7 +203,7 @@ fn live_original_terminal_recovery_local_or_ssh() {
         .lock()
         .unwrap()
         .query_row(
-            "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+            "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
             [&task.id],
             |r| r.get(0),
         )

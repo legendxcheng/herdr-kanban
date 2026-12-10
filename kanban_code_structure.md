@@ -1,10 +1,20 @@
 # Kanban 代码结构与关键流程分析
 
+更新日期：2026-12-10（Claude Code 支持前置改造，部分落地）。引入 `AgentKind` 并完成 schema 23 迁移（会话列更名、设置表按 kind 泛化），行为保持不变；Claude 启动、提交、回执与设置分叉尚未实现。441 项 Rust 测试通过（1 项既有 DeepSeek 网络用例在全量并发下偶发失败，单独运行通过），前端 356 项测试及生产构建通过。详见 4.3。
+
+交付更新（2026-11-25，技能链接修复重新打包）：`build_kanban.bat -NoPause -NoOpen` 成功生成 Windows x64 NSIS 安装包，采用当前工作区完整源码快照，包含既有 Workspace 排序等未提交改动。273 个源码及构建配置文件与快照哈希一致；正式 Release helper 可发现隔离正常软链接，Stone 原目录在本次进程环境下仍返回 Windows 448 并附带具体路径。安装包 `release/kanban/0.1.0/Herdr-Kanban-0.1.0-windows-x64-setup.exe` 为 5,171,245 字节，SHA-256 `08e2675ec421f3b59684cdcc4ff85d63f88d5a5929d5ea95492318c696177bf3`，与原始 NSIS 产物及校验文件一致。构建日志、来源和产物记录位于 `release/kanban/logs/`，共同标识为 `20261125-082602`（构建日志进程后缀 `50688`）。未安装，独立桌面启动后的效果待用户验证；详见[技能链接验证](docs/verification/2026-11-25-skill-links.md)。
+
+更新日期：2026-11-25（Prompt 技能软链接发现）。技能扫描支持目录和 SKILL.md 文件符号链接，按真实目录避免重复扫描，并报告循环、失效链接和读取失败；本机及远端索引返回候选与诊断，界面保留可用候选、展示失败路径并支持刷新。前端 356 项、技能发现 10 项和搜索缓存 5 项回归通过，前端生产构建与 Rust 开发构建通过。真实 Stone 现有链接仍返回 Windows 448；同一技能经隔离正常软链接可发现。实现、浏览器验证及未覆盖边界见 6.3 和[技能链接验证](docs/verification/2026-11-25-skill-links.md)。未重新打包安装。
+
+更新日期：2026-11-15（Workspace 底色加深）。常态身份色混合比例由 16% 降至 10%，悬停由 18% 降至 12%，保留稳定色相和原选中描边。生产构建通过；浏览器隔离预览确认六个 Workspace × 三列的 18 张卡片均较此前更深，选中和悬停提示保持。截图：`.scratch/workspace-card-tints/deeper-20261115.jpg`。本次未重新打包、安装或执行原生桌面验收。
+
 更新日期：2026-11-13（Workspace 任务卡片底色）。任务卡片按所属 Project ID 复用稳定身份色，普通看板及 All Tasks 的三列使用统一柔和底色；悬停轻微提亮，选中描边及状态语义保持。48 项相关前端测试、生产构建及浏览器隔离组件视觉检查通过，未执行原生桌面验收或重新打包安装，详见 3.1。
 
 更新日期：2026-11-12（kanban Tab 反向扫描清理）。全局清理从本机及已登记 SSH 电脑各 Workspace 的唯一 `kanban` Tab 枚举全部 Pane，再反查 InProgress 绑定。未绑定、仅绑定 Todo／Done 任务及退回 shell 的窗口均可进入关闭清单；正在启动／写入的窗口暂缓，其他 Tab 不参与扫描。关闭前在执行电脑重查原 Tab、窗口和进程身份。实现与实际验证边界见[反向扫描验证](docs/verification/2026-11-12-kanban-tab-cleanup.md)。
 
 更新日期：2026-11-12（Session 资源跟踪与全局清理，GitHub #53–#60）。独立于任务卡片的运行资源记录及侧栏全局“清理未绑定会话”入口已经实现，扫描资格以本日后续反向扫描规则为准。删除后的后台关闭、进程身份核验、持久化批次及显式重试见下方新增章节；此前实现与验证记录见[Session 清理验证](docs/verification/2026-11-12-session-cleanup.md)。
+
+更新日期：2026-11-12（Workspace 跨电脑自由排序）。侧栏使用独立的本机全局顺序，允许本机、远端及离线／停用电脑的已显示项目交错排列，同电脑拖动也不再联动 Herdr。schema 21 保留升级前的可见顺序，新增项目置后，隐藏及暂时 missing 保留位置；具体调用链、验证及边界见 6.1.1 和[全局排序验证](docs/verification/2026-11-12-sidebar-global-order.md)。
 
 更新日期：2026-11-12（完成后恢复失败的人工绑定）。已停止且没有提示词写入的恢复操作允许人工选择有效、未被占用的终端；保存绑定同事务保留原失败记录、追加人工恢复记录、恢复进行中状态并撤销旧执行代次。`Flow.can_repair_resume` 统一前后端可修复判断，真实 pending、未知派发和未知关闭仍走对应处理入口。生命周期 103 项、工作流 17 项、前端 347 项及生产构建通过；隔离原生桌面已验证 unknown 恢复记录的保存绑定、真实 SSH 终端打开、刷新及重启保留，派发数为零。未重新打包安装，见[恢复后绑定验证](docs/verification/2026-11-12-resume-binding.md)。
 
@@ -228,7 +238,8 @@ herdr-kanban/
 │  ├─ taskFlow.ts                  启动投影列、未决守卫及准备文案
 │  ├─ useTaskFlowUpdates.ts         启动事件、前台 2 秒及焦点对账
 │  ├─ useTaskRecovery.ts            只读展示应用协调器状态；切页面不停止后台恢复
-│  ├─ ProjectSidebar.tsx           项目列表、Workspace 拖动排序和管理入口
+│  ├─ ProjectSidebar.tsx           扁平项目列表、跨电脑 Workspace 拖动排序和管理入口
+│  ├─ useSidebarOrder.ts           本机全局排序、顺序读取代次与保存状态；独立于机器同步快照
 │  ├─ WorkspaceActionDialog.tsx    侧栏隐藏/删除确认、目标身份、焦点与遮罩管理
 │  ├─ WorkspaceAddDialog.tsx       执行电脑选择、完整候选搜索/多选、远端接入与新建衔接
 │  ├─ TaskOverviewDialog.tsx       按需统计弹窗、本地日界线、查询合并及关闭清理
@@ -328,6 +339,7 @@ herdr-kanban/
 │     ├─ machine_enrollment.rs     原生授权子进程、精确操作结果、关闭判定及临时文件清理
 │     ├─ project_git.rs / project_git_tests.rs  有界只读 Git 分支查询及真实临时仓库回归
 │     ├─ project_reorder_tests.rs  SQLite 排序、未知结果读回、重开与失败恢复回归
+│     ├─ sidebar_order.rs / sidebar_order_tests.rs  schema 21、全局顺序、本地事务重排及迁移／失败恢复回归
 │     ├─ herdr_workspace.rs        session 文件定位与只读 workspace 目录元数据
 │     ├─ herdr_codex.rs            Codex 默认自动审批、新建、精确恢复、身份读取及提交路由
 │     ├─ codex_receipt.rs          有界只读会话证据：精确消息、时间窗口、会话与进程身份复核
@@ -438,10 +450,11 @@ flowchart TD
 | 模块 | 拥有的状态/职责 | 与外部的交互 |
 | --- | --- | --- |
 | [App.tsx](src/App.tsx) | `selectedId`、`terminalMaximized`；从同步列表派生当前项目 | 将同步、排序状态与操作下传侧栏；按 Project ID 保持看板；协调终端最大化和背景禁用，项目变化后恢复分栏 |
-| [useProjectSync.ts](src/useProjectSync.ts) | 项目、session、未决记录、刷新及排序状态 | 请求合并；重排前后增加代次，隔离旧刷新；失败只读回实际顺序 |
+| [useProjectSync.ts](src/useProjectSync.ts) | 项目、session、未决记录与刷新 | 合并本机及远端项目，交给 useSidebarOrder 应用全局顺序；同步继续按电脑隔离迟到快照 |
+| [useSidebarOrder.ts](src/useSidebarOrder.ts) | 本机全局顺序、保存状态、读取错误及代次 | 独立 IPC 读写 Project ID 顺序；迟到读取不覆盖刚保存的顺序；机器快照只更新项目内容与存在状态 |
 | [useProjectGitStatus.ts](src/useProjectGitStatus.ts) | 独立于 Herdr 的项目 Git 状态 | 启动、目录变化及已有刷新触发查询；串行合并在途请求，拒绝迟到结果 |
 | [useProjectTaskCounts.ts](src/useProjectTaskCounts.ts) | 可见项目按 ID 隔离的进行中数量 | 全部电脑一次本地批量读取；前台 2 秒、启动事件和焦点刷新；失败显示未知，旧项目范围结果不回写 |
-| [ProjectSidebar.tsx](src/ProjectSidebar.tsx) | 添加弹窗、编辑目标、隐藏操作、拖动来源与插入位置 | 当前 session 的 ready 项可拖；同电脑移动；隐藏只修改本地偏好，未决记录保留入口 |
+| [ProjectSidebar.tsx](src/ProjectSidebar.tsx) | 添加弹窗、编辑目标、隐藏操作、拖动来源与插入位置 | 已显示项目跨电脑拖放，不受在线、停用或 session 限制；隐藏只修改本地偏好，未决记录保留入口 |
 | [WorkspaceAddDialog.tsx](src/WorkspaceAddDialog.tsx) | 电脑、候选、搜索、多选及接入/新建子流程 | 完整候选不依赖可见导航；迟到查询隔离；连接成功刷新不关闭添加流程 |
 | [ProjectFormDialog.tsx](src/ProjectFormDialog.tsx) | 名称、目录、workspace ID、操作 ID、保存状态和错误 | 创建/关联/改名、回退目录、未知结果核实 |
 | [KanbanBoard.tsx](src/KanbanBoard.tsx) | 卡片列表、加载、创建弹窗、拖拽状态、Agent 列表、编辑 ID、Todo/终端选择、待派发对象 | 加载/创建/变更状态；协调右侧编辑/终端与弹层，启动前处理未保存修改 |
@@ -459,15 +472,15 @@ flowchart TD
 
 ### 3.1 样式与交互实现
 
-2026-11-13 Workspace 卡片底色：`TaskCard` 直接以 `task.project_id` 调用 `identityColor("workspace", ...)`，通过卡片根节点的 `--workspace-color` 传入 CSS；不依赖仅 All Tasks 才传入的 `source`，因此普通看板、隐藏来源和窄栏均保持同一身份色。`App.css` 以 `color-mix(in srgb, ...)` 将身份色按 16% 混入 `--surface`，悬停按 18% 混入 `#202020`；三列底色一致，原有状态边框、Agent 状态灯、优先级及选中绿色描边继续沿用。复用原本机颜色偏好，不新增 IPC、数据库字段或迁移。
+2026-11-13 Workspace 卡片底色：`TaskCard` 直接以 `task.project_id` 调用 `identityColor("workspace", ...)`，通过卡片根节点的 `--workspace-color` 传入 CSS；不依赖仅 All Tasks 才传入的 `source`，因此普通看板、隐藏来源和窄栏均保持同一身份色。`App.css` 以 `color-mix(in srgb, ...)` 将身份色按 10% 混入 `--surface`，悬停按 12% 混入 `#202020`（2026-11-15 加深调整）；三列底色一致，原有状态边框、Agent 状态灯、优先级及选中绿色描边继续沿用。复用原本机颜色偏好，不新增 IPC、数据库字段或迁移。
 
-本次验证：`identityColors`、`compact_cards`、`summary`、`selection`、`summary_interactions` 共 48 项测试通过，`npm run build`（含 TypeScript）通过，保留原有大 chunk 提示。浏览器以真实 `TaskCard` 和 CSS、独立样例数据检查六个 Workspace × 三列共 18 张卡片：跨列及页面刷新同色；180px 窄卡片无横向溢出，6 张进行中卡片来源按原规则隐藏；主动隐藏来源后仍保留底色；选中且悬停时保留 workspace 色调与绿色描边。样例标题与常态底色最低对比度约 7.42:1。预览、截图及测量记录位于 `.scratch/workspace-card-tints/`。组件测试模拟 IPC，浏览器预览无后端调用，不代表原生 Tauri/WebView2、真实 Herdr 或不同系统 DPI 验收；未重新打包安装。
+2026-11-13 初版验证：`identityColors`、`compact_cards`、`summary`、`selection`、`summary_interactions` 共 48 项测试通过，`npm run build`（含 TypeScript）通过，保留原有大 chunk 提示。浏览器以真实 `TaskCard` 和 CSS、独立样例数据检查六个 Workspace × 三列共 18 张卡片：跨列及页面刷新同色；180px 窄卡片无横向溢出，6 张进行中卡片来源按原规则隐藏；主动隐藏来源后仍保留底色；选中且悬停时保留 workspace 色调与绿色描边。样例标题与常态底色最低对比度约 7.42:1。预览、截图及测量记录位于 `.scratch/workspace-card-tints/`。组件测试模拟 IPC，浏览器预览无后端调用，不代表原生 Tauri/WebView2、真实 Herdr 或不同系统 DPI 验收；未重新打包安装。
 
 2026-10-29 身份颜色：`identityColors.ts` 统一为 `machine` 和 `workspace` 两个命名空间分配颜色，分别以 Machine ID（本机为 `local`）及本地 Project ID 为键。首次使用优先分配该命名空间未用的 12 色调色板，超出后生成 HSL 色值；已有颜色不重排。映射以实际颜色字符串保存在 `localStorage` 的 `kanban.identityColors.v1`，读取校验、存储异常时保留本次运行的内存映射。不删除隐藏项目映射，因此重新显示仍同色；跨机同名 Workspace 由不同 Project ID 隔离。清除应用 WebView 偏好会重新分配，颜色不跨安装同步；大量身份虽色值不同，视觉上仍可能相近。
 
 `ProjectSidebar` 分别给机器名称和项目名称着色，在线／离线／同步／停用的语义色仅用于状态圆点，完整状态提示保留。`KanbanBoard.TaskBoard` 将机器 ID、机器标签、Project ID 和 Workspace 名组成 `TaskCard.source`，`TaskCard` 通过同一映射分别渲染来源名称；普通来源行、进行中紧凑来源和展开详情颜色一致。来源名称分别省略，完整名称仍由提示和详情承载；不增加来源行高度或改变侧栏操作行占位。本增量不新增 IPC、数据库字段或 Herdr 写入。验证见[身份颜色验证记录](docs/verification/2026-10-29-identity-colors.md)。
 
-2026-10-26 侧栏卡片改为两行：第一行 `[local/远端机器名] 项目名`，第二行 Git 分支与 `进行中 N`（英文 `In progress N`）。分支及名称各自省略并保留完整提示，计数不换行；项目名称 14px、分支 12px、机器标识及数量 11px。隐藏/编辑/删除排成第三行，固定占用 32px（含 4px 顶部间距），默认 `visibility: hidden` 且禁用鼠标事件；悬停或 `focus-within` 时显示，无悬停设备保持可操作。拖动期间仅隐藏按钮，始终保留占位，避免卡片坐标变化。机器分组仍决定顺序和重排边界，去掉常驻标题及 Online 行，状态圆点和完整提示置于机器标识；断线重试同时保留上次错误与同步状态，没有可见项目的机器仍可显示错误。后续根据用户反馈改为第三行常驻占位：浏览器实测卡片约 87.2px，默认隐藏、悬停和键盘聚焦三种状态的高度与后续卡片坐标一致；初版密度对比及本次稳定性检查见验收记录。
+2026-10-26 侧栏卡片改为两行：第一行 `[local/远端机器名] 项目名`，第二行 Git 分支与 `进行中 N`（英文 `In progress N`）。分支及名称各自省略并保留完整提示，计数不换行；项目名称 14px、分支 12px、机器标识及数量 11px。隐藏/编辑/删除排成第三行，固定占用 32px（含 4px 顶部间距），默认 `visibility: hidden` 且禁用鼠标事件；悬停或 `focus-within` 时显示，无悬停设备保持可操作。拖动期间仅隐藏按钮，始终保留占位，避免卡片坐标变化。2026-11-12 起列表使用跨电脑全局顺序，机器信息只在行内说明归属；状态圆点和完整提示置于机器标识。断线重试同时保留上次错误与同步状态，没有可见项目的机器仍可显示错误。后续根据用户反馈改为第三行常驻占位：浏览器实测卡片约 87.2px，默认隐藏、悬停和键盘聚焦三种状态的高度与后续卡片坐标一致；初版密度对比及本次稳定性检查见验收记录。
 
 [App.css](src/App.css) 集中定义深色中性色阶、语义色、间距、圆角以及组件样式。2026-10-24 界面调整借鉴 [Supabase 官网](https://supabase.com/) 的中性色、绿色强调、细边框和留白，在现有深色界面上实现：炭灰背景、`#3ecf8e` 主色、6/8px 圆角；根字号为 16px，任务标题、列标题与编辑正文为 16px，操作按钮和辅助文字为 14px，紧凑状态标签为 12px；侧栏宽度 200px，1100px 及以下窗口收为 180px，品牌、底部留白及紧凑两行项目卡片适应窄侧栏，操作按钮按需横向展开。左侧三列 grid 等宽、每列至少 180px、间距 8px，看板内容左右留白 12px。右侧终端从窗口内容区顶部贯通到底部，默认占整个应用内容宽度的 1/3，侧栏、看板及分隔线合计占 2/3。首次测量前通过 CSS viewport 宽度保留相同比例；ResizeObserver 在未手调时持续维护默认比例。分隔线支持拖动和方向键，手调后保持像素宽度并随窗口缩小约束上限；最小终端 280px，左侧看板至少 320px。切项目重置默认宽度，不跨重启保存。项目面包屑、目录与任务工具栏位于左侧看板，三列任务区域紧接工具栏，顶部 Agent 派发栏已移除，终端标题和连接状态合并为单行。左侧根据自身宽度收起辅助文字。空间不足时仅三列区域横向滚动；任务新建及非 Todo 编辑弹窗通过 Portal 挂载至 body，相对整个窗口居中，宽 720px、最大宽度 94vw、最大高度 calc(100dvh - 48px)，正文区滚动而头尾固定。弹窗打开时应用根节点 inert，Tab 在表单内循环，关闭后恢复入口焦点。动画包括遮罩淡入、Toast 滑入和加载旋转，并响应系统减少动效设置。
 
@@ -505,12 +518,14 @@ flowchart TD
 | `sync_status` | ready / unlinked / missing |
 | `directory_source`、`herdr_directory` | herdr / missing / cached / fallback / conflict，以及最近权威目录 |
 | `cs_task_id` | 仅保留历史值，不触发运行时读取 |
-| `created_at` | UTC RFC3339 字符串；未取得 workspace 顺序时作为稳定回退，ID 用于同时间排序 |
-| `workspace_order`（仅 SQLite） | 迁移版本 8 新增的可空整数；成功同步时保存 Herdr 列表位置，导航按此排序，未关联/未排序项目置后；无需新增 IPC 模型字段 |
+| `created_at` | UTC RFC3339 字符串；Herdr 缓存列表未取得 workspace 顺序时作为稳定回退，ID 用于同时间排序 |
+| `workspace_order`（仅 SQLite） | 迁移版本 8 新增的可空整数；成功同步时保存所属电脑的 Herdr 列表位置；仅用于原始缓存列表与旧排序接口，不再决定侧栏全局位置 |
 
 创建在后端校验名称与有效目录，正式关联只接受在线存在的 workspace ID；显式重新关联拒绝改写活跃绑定或未决操作。
 
 侧栏分支使用独立瞬时投影 `ProjectGitStatus`：`project_id`、`root_path`、`state`（branch / detached / not_repository / unavailable）及可空 `head`（分支名或短提交号）。该投影通过独立 IPC 查询，在前端内存中按项目和路径匹配；不写入 Project 或 SQLite，不新增数据库迁移。
+
+侧栏全局顺序单独存放在 `sidebar_project_order(project_id, position)`，不增加 Project IPC 字段。`project_id` 为外键，Project 删除时级联清理；隐藏、临时 missing 及电脑停用不删除位置。`project_visibility::show` 在原显示事务内为首次显示的项目追加位置，恢复显示使用已有位置。schema 21 在机器与显示偏好迁移之后，按旧侧栏的 Local／电脑登记顺序及各电脑 `workspace_order` 初始化；建表、位置写入和迁移标记同事务提交。
 
 ### 4.2 Task
 
@@ -567,6 +582,8 @@ Task 上的 `binding`、`flow` 是列表返回的派生字段，不写入旧 tas
 
 显式启用 `foreign_keys=ON` 和 3 秒 busy timeout。增量建表保留原项目、任务、prompt、快照及目标文本；原有 cs_task_id 迁移仍兼容。status 仍无 SQL CHECK，但状态命令只接受 todo/done，拒绝直接改为 in_progress；进入开发中必须经手动派发或自动启动/恢复工作流。pending/unknown 操作阻止相关任务的冲突操作，并阻止项目删除和身份重新关联；任务删除不受未决状态阻挡；已知身份一致的自动迁移与名称同步可继续，以保留核实证据。关闭中断允许在重新核验原目标后重试。
 
+2026-12-10 Claude Code 支持前置改造（已实现部分）：`workflow.rs` 新增 `AgentKind { Codex, Claude }` 枚举与 `is_codex`/`is_claude` 谓词，`Target::kind()` 返回类型化种类；非测试代码中原先 12 处 `agent == "codex"` 字面量比较统一改走谓词，行为不变。`Target.codex_resume_locks` 保留原名（仅 Codex 使用，字段注释已标明 Claude 恒为空）。schema 23 迁移：`task_sessions.codex_session_id` 重命名为 `agent_session_id`（旧库按 `pragma_table_info` 判定后重建表，先删除引用旧列的 session_resources 触发器，由 `session_resources::init` 在 `db::init` 后续步骤统一重建）；`task_codex_settings`、`start_codex_settings` 增加 `kind TEXT NOT NULL DEFAULT 'codex'` 列；`workspace_codex_settings` 由带复合主键 `(project_id, kind)` 的 `workspace_agent_settings` 取代，旧行回填为 `kind='codex'`。迁移可重入：列与表的存在性均先检测，失败事务可重试。当前读取路径仍固定取 `kind='codex'`，Claude 启动、提交、回执与设置分叉尚未实现；本节只记录已落地部分，后续票完成后再更新。
+
 ## 5. IPC 命令契约
 
 [api.ts](src/api.ts) 是唯一的前端 invoke 入口；[lib.rs](src-tauri/src/lib.rs) 注册命令；[commands.rs](src-tauri/src/commands.rs) 实现本地 CRUD，[project_commands.rs](src-tauri/src/project_commands.rs) 适配 ProjectService，[work_commands.rs](src-tauri/src/work_commands.rs) 适配派发和终端服务。
@@ -575,7 +592,7 @@ Task 上的 `binding`、`flow` 是列表返回的派生字段，不写入旧 tas
 
 | 命令 | 主要输入 | 返回/副作用 |
 | --- | --- | --- |
-| `list_projects` | 无 | 缓存导航 `Project[]`；只返回已选择显示且未确认 missing 的项目，按持久化 workspace 顺序排序 |
+| `list_projects` | 无 | 缓存导航 `Project[]`；只返回已选择显示且未确认 missing 的项目；侧栏合并各电脑快照后另应用本机全局顺序 |
 | `last_codex_settings` | projectId（必填） | 指定 Workspace 最近成功新建的模型/强度；项目存在但没有偏好时双默认，项目不存在返回 workspace.project_missing；只读本地数据库，无需执行电脑在线 |
 | `codex_model_catalog` | projectId、refresh? | 从 Project 解析执行机器/目录，有界查询或返回缓存及失败提示；不信任前端指定执行机器 |
 | `navigation_state` | 无 | 返回是否已配置显示选择、未显示项目中含 pending/unknown 任务操作的恢复入口；只读本地数据库 |
@@ -584,7 +601,9 @@ Task 上的 `binding`、`flow` 是列表返回的派生字段，不写入旧 tas
 | `hide_project` | id | 仅写本地显示偏好，离线/停用机器可用；不删除数据或关闭 Herdr 资源 |
 | `sync_projects` | machineId? | 同步指定电脑的 session 后返回与缓存相同规则的可见 Project、在线 workspace、未决操作快照；完整记录仍在数据库保留 |
 | `project_git_statuses` | projectIds | 后端解析可见项目当前目录，在释放数据库锁后只读查询 Git，返回 ProjectGitStatus[]；不依赖 Herdr 在线 |
-| `move_project` | projectId、可空 beforeProjectId | 验证 session/在线身份，调用 Herdr 原子移动单个 Workspace；按权威结果更新原顺序缓存并返回 Snapshot |
+| `sidebar_project_order` | 无 | 读取本机持久化的 Project ID 顺序，包含已隐藏及暂时 missing 的位置；不连接 Herdr |
+| `move_sidebar_project` | projectId、可空 beforeProjectId | 本地事务复核源及锚点仍可见，跨电脑移动并返回完整 ID 顺序；空锚点表示末尾；不调用机器适配器或 Herdr |
+| `move_project`（保留的旧接口） | projectId、可空 beforeProjectId | 验证 session/在线身份并调整 Herdr 自身的 Workspace 顺序；侧栏已不再调用此接口 |
 | `workspace_operations` | 无 | 当前 session 未决创建记录 |
 | `dismiss_workspace_operation` | operationId | 仅本地持久化移除标记；允许 failed/unknown，重复调用幂等；不构造电脑执行适配器，不删除 Project 或调用 Herdr |
 | `create_project` | name、rootPath、operationId | 先记录意图，再创建 Herdr workspace、核实并关联 Project |
@@ -618,7 +637,7 @@ Task 上的 `binding`、`flow` 是列表返回的派生字段，不写入旧 tas
 | `archive_completed_tasks` | projectId、taskIds | 后台逐项核对快照范围，复用单项关闭并归档流程；失败保留当前项并继续后续项，返回 succeeded ID[]、skipped/failed {id,error}[] |
 | `delete_completed_tasks` | projectId、taskIds | 后台逐项删除快照中仍属于当前项目已完成列的任务；允许异常完成/派发状态，保留操作审计；返回同上 |
 | `search_files` | rootPath、query、可选 projectId/refresh | 本机后台扫描；远端共享完整索引后按相关性返回最多 50 个 FileEntry，refresh 强制重扫当前目录范围 |
-| `search_skills` | query、可选 rootPath/projectId/refresh | 项目优先，排序/去重后匹配，最多 30 个 SkillEntry；远端共享索引，refresh 强制重扫 |
+| `search_skills` | query、可选 rootPath/projectId/refresh | 返回 SkillSearchResult：skills 最多 30 项，diagnostics 为失败路径与原因；项目优先，排序/去重后匹配；远端共享完整索引和诊断，refresh 强制重扫 |
 | `prepare_mention_search` | projectId、rootPath | 打开编辑器时预热远端技能及根目录文件索引；本机直接返回 |
 | `read_file_content` | absPath | UTF-8 文件全文 |
 | `read_skill_content` | skillMdPath | UTF-8 SKILL.md 全文 |
@@ -642,7 +661,7 @@ Task 上的 `binding`、`flow` 是列表返回的派生字段，不写入旧 tas
 
 `App → useProjectSync → sync_projects → ProjectService → Herdr CLI + SQLite`。启动先展示本地缓存，焦点及前台 15 秒刷新保持现有列表直至在线成功；显式刷新/本地 CRUD 后允许重新加载持久化导航，使离线本地移除仍能生效。请求合并，迟到结果不覆盖后续刷新。在线失败保留最近有效项目列表及任务，不等同于空列表。
 
-成功同步在同一事务内更新名称、目录、存在状态与 `workspace_order`，顺序直接来自 Herdr workspace 列表，不按名称或 ID 推算。`projects::visible_list` 为缓存 IPC 与在线快照共用导航投影：只返回用户已选择显示、且未被确认 missing 的项目。内部 `projects::list`/`get` 仍可读取完整记录，供身份匹配、关联与未决操作恢复使用；隐藏及未关联旧项目不被删除。在线存在但被未决创建保护的已关联项目仍更新存在状态与位置，不误判为关闭。读取或落库失败不提交部分排序/存在状态；同步不会修改显示偏好。
+成功同步在同一事务内更新名称、目录、存在状态与 `workspace_order`，该缓存位置直接来自 Herdr workspace 列表，不按名称或 ID 推算；它不再决定侧栏全局顺序。`projects::visible_list` 为缓存 IPC 与在线快照共用的可见范围投影：只返回用户已选择显示、且未被确认 missing 的项目。内部 `projects::list`/`get` 仍可读取完整记录，供身份匹配、关联与未决操作恢复使用；隐藏及未关联旧项目不被删除。在线存在但被未决创建保护的已关联项目仍更新存在状态与位置，不误判为关闭。读取或落库失败不提交部分缓存排序/存在状态；同步不会修改显示偏好或本机全局排序。
 
 关闭只隐藏导航，不删除 Project、卡片、提示词、会话、绑定及操作历史，也不写入本地移除排除记录；同一 session + workspace ID 再次出现复用原 Project ID，同名新 ID 不接管任务。排序保持当前 Project ID、看板和终端；选中项目消失时 App 回退到首个可见项目，没有可见项目则显示空态，原看板卸载释放本应用终端查看连接。同步不关闭 Herdr 资源，也不改变任务业务状态。表单草稿仍独立。
 
@@ -661,15 +680,15 @@ Kanban 改名调用 Herdr 并读回确认；外部改名按 ID 同步。外部�
 2026-10-25 本地目录纠正验收（配置变更，无产品代码变更）：项目显示名称不决定文件/技能搜索范围，提示词沿用 `project.root_path → search_skills`。Herdr 的 `identity_cwd` 与实际项目目录不一致时，经用户明确选择，可按现有 `ProjectService::update` 的语义保留本地目录；`directory_source=conflict` 表示仍保留不同的 Herdr 原始目录，`directory_state` 在后续同步继续保留该本地选择。不要仅按名称推断目录，也不要把改名或终端内切目录当作 `identity_cwd` 已变化。
 
 本次将 `herdr-kanban` 项目的本地目录纠正为 `E:\herdr-kanban`，保留 Project/Workspace 身份及其他数据，修改前已备份数据库。当前运行的 Tauri/WebView2 通过辅助功能读取确认目录与 Git 分支刷新，同步后设置仍保留；独立调用相同 Rust 技能搜索实现能返回新仓库的 `kanban-dev`。未完成本次原生候选点击插入/保存验收，未创建测试任务或重启应用；Herdr 默认目录没有修改，项目设置会继续如实显示本地目录冲突来源。
-### 6.1.1 Workspace 拖动与双向排序（2026-10-24）
+### 6.1.1 Workspace 跨电脑自由排序（2026-11-12）
 
-`ProjectSidebar → useProjectSync.move → move_project → ProjectService::move_project → Cli::move_workspace → workspace.move_block`。当前 session 中 ready 且已关联的项目行支持原生 HTML 拖放，显示上/下插入线；排除编辑/删除操作，使用独立拖动来源引用及 MIME，外来文件或任务拖放不触发排序。来源按 Project ID 保持，松手发送 source 与下一可见项目锚点；空锚点表示 session 末尾，同位置不发送。拖动后的点击不切项目，保存期间拒绝重复重排。
+`ProjectSidebar → useProjectSync → useSidebarOrder.move → move_sidebar_project → sidebar_order::move_project → SQLite`。侧栏直接按全局顺序渲染扁平项目列表，所有已显示项目均可拖动，包含远端离线、停用及未关联项目；执行电脑仍由各行的名称、颜色和状态点说明。上下插入线、同位置不发送、外来任务／文件拖放隔离、拖后点击抑制及操作行固定占位沿用原规则。源和锚点使用稳定 Project ID，不按电脑名称或 Workspace 名称匹配。
 
-后端沿用项目服务 gate 串行化同步与重排，验证源和锚点属于当前 session，查询实时在线身份后，仅移动源 Workspace 到锚点之前。被本地排除或未在侧栏出现的其他 Workspace 保留；不整表覆盖 Herdr。外部调用不持 SQLite Mutex。CLI 暂无重排包装，适配器通过同一 CLI 的 `status server` 解析实际 endpoint，再以 Windows named pipe（Unix 使用 UnixStream）发送有界 JSONL；请求/响应 ID 必须匹配，单次 socket 连接/收发限 12 秒，响应限 4 MiB。本机协议 19 的响应为 `workspace_list`，不同于 `workspace.reordered` 事件；解析时检查身份唯一及目标相邻位置。Windows 使用 PIPE_NOWAIT 和 PeekNamedPipe 区分暂时无数据与断开，避免将延迟响应误作 EOF；没有后台遗留 I/O 线程。
+本地 IPC 在数据库锁和同一事务内重新检查源与锚点仍可见，按下一可见项目锚点更新全局顺序，空锚点表示末尾。隐藏与暂时 missing 的位置继续保留；Project 删除时外键级联清理。首次加入显示列表的项目在原显示事务中追加至末尾，恢复原项目不改写位置。schema 21 按升级前的显示方式初始化一次，随后机器同步只更新 `workspace_order`，不修改 `sidebar_project_order`。拖动无需电脑在线，也不创建机器适配器、查询 SSH 或写入 Herdr。
 
-成功后直接复用 `store_snapshot` 的同步事务保存真实顺序、名称、目录和存在状态；继续使用迁移 8 的 `workspace_order`，无新增数据库结构。失败/超时只重新读取 Herdr 并尝试刷新缓存，不自动重发；落库失败也由后续同步对账。前端重排前后使旧查询代次失效，期间合并刷新，成功使用权威快照，随后补查；失败保留已确认界面并提示，再重读缓存及在线列表。Herdr 端调整继续通过焦点/前台 15 秒/手动同步跟随，不增加独立本地排序偏好。仅排列变化时保留 Project key、当前选择及终端连接。
+`useSidebarOrder` 将独立保存的 ID 顺序应用到 `useProjectSync` 合并后的项目对象；各电脑快照可独立迟到，不会覆盖全局顺序。启动、项目范围变化和刷新触发本地顺序读取，读取代次防止旧读取覆盖新保存；保存期间同步引用及 UI 状态阻止重复拖放。失败保持已确认界面、显示错误并重新读取本机实际顺序，不自动重发。首次读取失败时保留项目但禁用拖动，刷新可重试。排序保留 Project key、当前选择、任务草稿及终端连接。
 
-验证结果与明确边界见[拖动排序验收记录](docs/verification/2026-10-24-kanban-workspace-reorder.md)。
+旧 `move_project → ProjectService::move_project → Cli::move_workspace` 接口与其测试保留，用于 Herdr 同电脑排序的既有能力；侧栏已不再调用它。同电脑及跨电脑拖动统一只影响本看板，Herdr 的外部顺序变化也不再重排侧栏。旧双向排序的[历史验收](docs/verification/2026-10-24-kanban-workspace-reorder.md)只说明旧接口，当前交互及验证边界见[全局排序验证](docs/verification/2026-11-12-sidebar-global-order.md)。
 
 ### 6.1.2 Workspace Git 分支显示（2026-10-24）
 
@@ -687,7 +706,7 @@ Kanban 改名调用 Herdr 并读回确认；外部改名按 ID 同步。外部�
 
 schema 13 的 `project_visibility(project_id, visible)` 保存明确显示/隐藏决定；缺行表示未选入，`navigation_preferences.configured` 区分首次引导和显式空选择。升级保留全部项目及任务而不默认全选。创建及第一次核实成功使用 `INSERT OR IGNORE` 完成显示意图，重复核实直接返回原结果，因此不会覆盖后来的显式隐藏。
 
-`hide_project` 只修改本地偏好，不通过远端路由，离线或停用后仍可使用。前端成功后立即移除行、作废对应同步/排序代次并刷新缓存；隐藏当前项回退，卸载仅释放本 App 查看连接。统计和 Git 查询沿用可见项目范围；拖动继续使用同机器锚点移动，不覆盖未显示 Workspace。含 pending/unknown 任务操作的隐藏项目由 `navigation_state` 提供独立入口，用户可临时进入原看板核实；未决 Workspace 创建仍从本地操作记录展示。
+`hide_project` 只修改本地偏好，不通过远端路由，离线或停用后仍可使用。前端成功后立即移除行、作废对应同步代次并刷新缓存；隐藏当前项回退，卸载仅释放本 App 查看连接。统计和 Git 查询沿用可见项目范围；全局排序位置保留，恢复显示后继续使用。拖动源和锚点均在本地事务中重新验证可见性，不修改未显示 Workspace 的 Herdr 数据。含 pending/unknown 任务操作的隐藏项目由 `navigation_state` 提供独立入口，用户可临时进入原看板核实；未决 Workspace 创建仍从本地操作记录展示。
 
 侧栏隐藏与删除入口均先打开 `WorkspaceActionDialog`，不在首次点击时写入。弹窗显示点击时的电脑与 Workspace 名称，分别解释隐藏后的恢复入口和删除本地项目/全部任务不可撤销、Herdr Workspace 保留的后果。中英词库同步；删除确认使用红色按钮。Portal 渲染到 body，背景 root inert，默认聚焦取消，支持 Tab 循环、Esc/遮罩取消及返回触发按钮焦点；现有原生终端遮罩检测在弹窗期间隐藏查看窗口。
 
@@ -877,7 +896,11 @@ schema 20 迁移在事务中创建 Workspace 偏好表，并按各 Project 的 `
 
 `PromptEditor → MentionPopover → searchFiles/searchSkills → 选择候选 → 插入 MentionNode → prompt_json`。
 
-2026-10-24 技能目录修复：`TaskFormDialog` 已传入 `project.root_path`，现在技能候选与文件候选一样，经 `MentionPopover → api.searchSkills(rootPath, query)` 将目录传至 Rust。`commands::search_skills` 解析可用的 USERPROFILE/HOME，交给 `search_skills_in` 按来源优先级发现技能。空项目目录只搜索用户技能；没有用户目录时仍可搜索项目技能。缺失目录、遍历错误和无法读取的文件逐项跳过，不生成虚假候选。不新增数据库字段或迁移，技能引用保存原有 name/path，发送仍为原生 `$技能名`。
+技能目录调用链（2026-11-25 更新）：`TaskFormDialog` 传入 `project.root_path`，经 `MentionPopover → api.searchSkills → commands::search_skills → mention_search::Search::skills` 查询。本机调用 `skill_discovery::index`，远端调用同版本 helper 的 `skill_index`；索引解析 USERPROFILE/HOME 并按来源优先级发现技能。空项目目录只搜索用户技能；没有用户目录时仍可搜索项目技能。缺失的可选根目录正常跳过，遍历错误和无法读取的文件逐项记录诊断，同时保留正常候选。不新增数据库字段或迁移，技能引用保存原有 name/path，发送仍为原生 `$技能名`。
+
+2026-11-25 链接支持：`WalkDir::follow_links(true)` 遍历技能目录和文件链接，以规范化后的真实目录记录已访问集合，按来源优先级与稳定目录顺序跳过重复目标；祖先循环由 WalkDir 检出并记录。返回路径保留项目链接入口，Windows 比较目录身份时忽略大小写。`SkillSearchResult { skills, diagnostics }` 中每个诊断包含 `path/message`；关键词筛选和 30 项截取只作用于 skills，不隐藏诊断。远端缓存保存完整报告，沿用 30 秒 TTL、显式刷新及同版本 helper 哈希部署，无数据库迁移。旧执行资源的列表型 `search_skills` 保持兼容，Prompt 与远端流式 `skill_index` 使用报告结构。
+
+`MentionPopover` 在正常候选后显示“部分技能未能读取”，可展开具体路径和原因；部分扫描失败且无候选时不误报干净的“没有匹配的技能”。本机技能列表也提供刷新，保留正文；切换查询、项目、文件/技能模式或关闭后清空旧诊断，迟到响应不会污染新列表。循环提示支持中英切换，系统错误保留原始原因。不绕过 Windows 的访问限制、不改写外部技能链接。真实目录、浏览器隔离表单与未覆盖边界见[技能链接验证](docs/verification/2026-11-25-skill-links.md)。
 
 引用候选通过 Portal 挂载至 body，使用 fixed 定位跟随光标，并约束在窗口内；监听编辑器内容/选择、滚动和窗口尺寸变化。长提示词顶部或中部的候选不会被表单滚动区裁剪。键盘捕获阶段处理方向键、Enter/Tab 选择和 Escape 关闭，避免编辑器抢先换行；中文输入法组合期间不消费这些选择键。
 
@@ -908,7 +931,7 @@ schema 20 迁移在事务中创建 Workspace 偏好表，并按各 Project 的 `
 | 文件排除 | 默认遵循 `.gitignore`（含嵌套规则及否定规则）、Git exclude/global ignore；无 Git 仓库时仍读取 `.gitignore`。进入目录前剪枝 `.scratch`、node_modules、.git、target、__pycache__、.venv、dist、build；保留未被忽略的 `.agents`、`.github`、`.codex` 等点目录 |
 | 显式目录 | 查询中的已有相对目录前缀将搜索限定到该子树，例如 `.scratch/probe/`；只在该子树放宽父级及全局忽略规则，内部 `.gitignore` 和下级噪声目录剪枝仍生效。显式目录前缀不跟随符号链接 |
 | 文件结果 | 依次优先文件名/完整相对路径精确匹配、文件名前缀、文件名包含、相对路径包含、文件名模糊、相对路径模糊；模糊时字符间隔更少优先，再按较浅/较短路径和稳定路径顺序排序。遍历全部合格候选，以 BTreeMap 只保留最优 50 条，不受遍历顺序影响 |
-| 技能搜索 | 依次扫描当前项目 `.agents/skills`、用户 `.agents/skills`、用户 `.codex/skills`、用户整个 `.claude`；递归寻找 SKILL.md 文件，不跟随目录内符号链接 |
+| 技能搜索 | 依次扫描当前项目 `.agents/skills`、用户 `.agents/skills`、用户 `.codex/skills`、用户整个 `.claude`；递归寻找 SKILL.md，跟随符号链接，按真实目录去重；循环和读取错误作为诊断返回 |
 | 技能元数据 | 手工从 frontmatter 读取单行 name/description，非完整 YAML 解析；name 缺失或为空时使用父目录名 |
 | 技能结果 | 按来源优先级、名称、路径确定顺序；路径及大小写不敏感的同名技能去重，项目副本优先；去重后名称或描述 contains 匹配，最后取最多 30 条 |
 
@@ -1321,7 +1344,7 @@ Herdr 对外仍使用 `Cli` 与 `Herdr`。内部 `herdr_cli` 承担进程执行�
 | `native_ssh.rs` / `native_client_connection.rs` | 官方 remote-client-bridge 原始帧流，私有客户端连接内 pane.zoom 与快照确认；取消只终止本连接及本看板 WezTerm |
 | `MachineDialog.tsx` / `useRemoteMachines.ts` | 接入管理、授权结果轮询、检查后回到 Workspace 选择；远端慢查询不阻塞 Local，迟到快照按机器和选择代次隔离 |
 | `machine_enrollment.rs` / `enroll-windows-machine.ps1` | 独立操作 ID、原生进程及结果文件；仅在进程退出且结果身份匹配时报告成功/失败，无结果退出为取消；按阶段显示可处理错误 |
-| `ProjectSidebar.tsx` / `ProjectFormDialog.tsx` | 按机器保留顺序与同机器重排；机器名/状态在卡片内显示，新项目支持机器选择；远端目录手动输入，不弹本机目录选择器 |
+| `ProjectSidebar.tsx` / `ProjectFormDialog.tsx` | 侧栏按本机全局顺序跨电脑混排；机器名/状态在卡片内显示，新项目支持机器选择；远端目录手动输入，不弹本机目录选择器 |
 
 新增 IPC：`list_machines`、`saved_machines`、`enroll_machine`、`connect_machine`、`rename_machine`、`remove_machine`、`machine_status`。`sync_projects` / `workspace_operations` / `create_project` / 新建关联接受可选 machineId；已有 Project/Task 操作从本地记录推导归属，不信任前端指定目标机器。文件/技能搜索和读取接受可选 projectId；旧本机调用继续可用。
 

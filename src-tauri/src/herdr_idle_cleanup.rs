@@ -31,7 +31,7 @@ impl Cli {
         // Herdr does not expose a reliable shell command-completion state. Even
         // a shell with no children may be running Start-Sleep/Read-Host/builtins.
         // Never use the foreground group or screen text to authorize its closure.
-        if target.agent != "codex" {
+        if !crate::workflow::is_codex(&target) {
             return Ok(None);
         }
         let cwd = info

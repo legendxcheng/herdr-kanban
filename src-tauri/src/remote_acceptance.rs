@@ -283,7 +283,7 @@ fn live_remote_exact_resume_after_environment_repair() {
     .unwrap();
     let expected: String = conn
         .query_row(
-            "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+            "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
             [task],
             |r| r.get(0),
         )

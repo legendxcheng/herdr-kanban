@@ -252,7 +252,7 @@ fn model_preferences_survive_database_reopen_and_transaction_failure() {
             .create_configured(input, selected.clone())
             .unwrap()
             .id;
-        db.lock().unwrap().execute_batch("CREATE TRIGGER reject_preference BEFORE UPDATE ON workspace_codex_settings BEGIN SELECT RAISE(ABORT,'test rollback'); END;").unwrap();
+        db.lock().unwrap().execute_batch("CREATE TRIGGER reject_preference BEFORE UPDATE ON workspace_agent_settings BEGIN SELECT RAISE(ABORT,'test rollback'); END;").unwrap();
         assert!(
             service
                 .create_configured(new_task("rolled back"), Default::default())
@@ -303,7 +303,7 @@ fn task_model_edits_respect_execution_guard_and_preserve_preference() {
         tasks::list(&db.lock().unwrap(), "p").unwrap()[0].codex_settings,
         Default::default()
     );
-    db.lock().unwrap().execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES(?1,'original','.','now')",[&task.id]).unwrap();
+    db.lock().unwrap().execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES(?1,'original','.','now')",[&task.id]).unwrap();
     assert_eq!(
         service
             .update_configured(

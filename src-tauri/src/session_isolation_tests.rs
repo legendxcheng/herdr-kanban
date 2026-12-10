@@ -63,7 +63,7 @@ fn live_completion_preserves_a_pane_with_ambiguous_resume_identity() {
         crate::db::init(&db).unwrap();
         db.execute("INSERT INTO projects(id,name,root_path,herdr_workspace,created_at,herdr_session,workspace_id,sync_status) VALUES ('test','test',?1,?2,'now',?3,?4,'ready')",params![cwd,name,app.herdr.session(),workspace]).unwrap();
         let task = tasks::create(&db, "test", "switched", TaskPriority::Normal, "{}").unwrap();
-        db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES (?1,?2,?3,'now')",params![task.id,original,cwd]).unwrap();
+        db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES (?1,?2,?3,'now')",params![task.id,original,cwd]).unwrap();
         task
     };
     // A historical binding must still retain its session if automatic cleanup cannot identify it.
@@ -205,7 +205,7 @@ fn live_tasks_keep_distinct_sessions_through_completion_and_resume() {
             app.herdr.session_id(&target).unwrap(),
             Some(sessions[index].clone())
         );
-        assert_eq!(target.codex_resume_locks, vec![sessions[index].clone()]);
+        assert_eq!(target.resume_locks, vec![sessions[index].clone()]);
         // The new process evidence must survive a Kanban restart before input.
         drop(app);
         let conn = Connection::open(&path).unwrap();
@@ -216,8 +216,8 @@ fn live_tasks_keep_distinct_sessions_through_completion_and_resume() {
             herdr: Arc::new(Cli::from_env()),
         };
         assert_eq!(
-            app.binding(id).unwrap().target.unwrap().codex_resume_locks,
-            target.codex_resume_locks
+            app.binding(id).unwrap().target.unwrap().resume_locks,
+            target.resume_locks
         );
         assert!(
             app.complete_task(id, &operation())

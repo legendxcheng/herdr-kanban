@@ -38,7 +38,7 @@ fn discovery_is_not_selection_and_hidden_history_survives_readding() {
     .unwrap();
     {
         let db = service.db.lock().unwrap();
-        db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES(?1,'exact-session','.','now')", [&task.id]).unwrap();
+        db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES(?1,'exact-session','.','now')", [&task.id]).unwrap();
         db.execute("INSERT INTO lifecycle_operations(id,task_id,kind,state,created_at) VALUES('op',?1,'start','unknown','now')", [&task.id]).unwrap();
         visibility::hide(&db, &a.id).unwrap();
         visibility::hide(&db, &a.id).unwrap();
@@ -66,7 +66,7 @@ fn discovery_is_not_selection_and_hidden_history_survives_readding() {
     );
     assert_eq!(
         db.query_row(
-            "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+            "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
             [&task.id],
             |r| r.get::<_, String>(0)
         )

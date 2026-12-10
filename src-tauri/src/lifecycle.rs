@@ -64,7 +64,7 @@ pub(crate) fn ensure_operation(db: &Connection, task: &str, id: &str) -> Result<
 pub fn view(db: &Connection, task: &str) -> Result<Flow, String> {
     let session_id = db
         .query_row(
-            "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+            "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
             [task],
             |r| r.get(0),
         )
@@ -317,7 +317,7 @@ impl Workflow {
             let db = self.db.lock().map_err(err)?;
             self.check_running()?;
             ensure_operation(&db, task, op)?;
-            db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES (?1,?2,?3,?4) ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,id,cwd,now()]).map_err(err)?;
+            db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES (?1,?2,?3,?4) ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,id,cwd,now()]).map_err(err)?;
         }
         Ok(id)
     }
@@ -378,7 +378,7 @@ impl Workflow {
             if let Some(target) = b.target {
                 if self.herdr.pane_exists(&target)? {
                     let live = self.herdr.validate(&workspace, &target)?;
-                    if live.agent != "codex" {
+                    if !crate::workflow::is_codex(&live) {
                         return Err("flow.codex_required".into());
                     }
                     self.save_session(task, op, &live, &cwd, None)?;
@@ -505,7 +505,7 @@ impl Workflow {
                 self.reserve_target(task, op, &target)?;
                 if self.herdr.pane_exists(&target)? {
                     let live = self.herdr.validate(&workspace, &target)?;
-                    if live.agent != "codex" {
+                    if !crate::workflow::is_codex(&live) {
                         return Err("flow.codex_required".into());
                     }
                     // Refresh from this exact live occupant; an old saved ID is not sufficient.
@@ -695,10 +695,10 @@ impl Workflow {
         if view(&tx, task)?.session_id.as_deref().is_some_and(|old| old != session) {
             return Err("flow.session_mismatch".into());
         }
-        tx.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at)
+        tx.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at)
             SELECT t.id,?2,COALESCE(d.cwd,p.root_path),?3 FROM tasks t JOIN projects p ON p.id=t.project_id
             LEFT JOIN task_working_directories d ON d.task_id=t.id WHERE t.id=?1
-            ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,updated_at=excluded.updated_at",
+            ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,updated_at=excluded.updated_at",
             params![task, session, now()]).map_err(err)?;
         tx.execute("UPDATE task_bindings SET state='valid' WHERE task_id=?1", [task]).map_err(err)?;
         tx.execute("UPDATE tasks SET status='in_progress',completed_at=NULL,updated_at=?2 WHERE id=?1", params![task,now()]).map_err(err)?;

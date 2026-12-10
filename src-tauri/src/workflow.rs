@@ -3,6 +3,40 @@ use crate::models::DispatchRecord;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::{Arc, Mutex};
 
+/// The interactive agent CLI a task's pane hosts. Herdr reports the raw
+/// kind string; these helpers centralize every comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AgentKind {
+    Codex,
+    Claude,
+}
+
+impl AgentKind {
+    /// The string Herdr reports in `pane get` / `agent get` and accepts for
+    /// `agent start --kind`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AgentKind::Codex => "codex",
+            AgentKind::Claude => "claude",
+        }
+    }
+    /// Render the Herdr kind string into a typed kind.
+    pub fn parse(agent: &str) -> Option<Self> {
+        match agent {
+            "codex" => Some(AgentKind::Codex),
+            "claude" => Some(AgentKind::Claude),
+            _ => None,
+        }
+    }
+}
+
+pub fn is_codex(target: &Target) -> bool {
+    target.kind() == Some(AgentKind::Codex)
+}
+pub fn is_claude(target: &Target) -> bool {
+    target.kind() == Some(AgentKind::Claude)
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Target {
     #[serde(default = "crate::machines::local_id")]
@@ -14,10 +48,22 @@ pub struct Target {
     pub agent: String,
     pub process_id: String,
     /// Observed only after this app starts a fresh, exact Codex resume process.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub codex_resume_locks: Vec<String>,
+    /// Only populated for Codex sessions; always empty for Claude.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        alias = "codex_resume_locks"
+    )]
+    pub resume_locks: Vec<String>,
     pub title: String,
     pub status: String,
+}
+
+impl Target {
+    /// The typed agent kind; None for shells and unknown agents.
+    pub fn kind(&self) -> Option<AgentKind> {
+        AgentKind::parse(&self.agent)
+    }
 }
 
 pub struct SendError {
@@ -476,7 +522,7 @@ impl Workflow {
         // Listing agents omits startup evidence. Reuse it only for the same process;
         // never transfer the old process's locks to a replacement terminal.
         if let Some(old) = original.target.as_ref().filter(|old| old.same_identity(&target)) {
-            target.codex_resume_locks = old.codex_resume_locks.clone();
+            target.resume_locks = old.resume_locks.clone();
         }
         // The user explicitly chose this terminal. Session reporting is not a
         // prerequisite for attachment; only verify that the selected process exists.
@@ -799,7 +845,7 @@ impl Workflow {
             .lock()
             .map_err(err)?
             .query_row(
-                "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+                "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
                 [&op.task_id],
                 |r| r.get(0),
             )
@@ -893,7 +939,7 @@ impl Workflow {
                 uuid::Uuid::parse_str(session_id).map_err(|_| "flow.session_invalid")?;
                 let old: Option<String> = tx
                     .query_row(
-                        "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+                        "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
                         [&op.task_id],
                         |r| r.get(0),
                     )
@@ -902,7 +948,7 @@ impl Workflow {
                 if old.as_deref().is_some_and(|old| old != session_id) {
                     return Err("flow.session_mismatch".into());
                 }
-                tx.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) SELECT t.id,?2,COALESCE(d.cwd,p.root_path),?3 FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN task_working_directories d ON d.task_id=t.id WHERE t.id=?1 ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,updated_at=excluded.updated_at", params![op.task_id,session_id,chrono::Utc::now().to_rfc3339()]).map_err(err)?;
+                tx.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) SELECT t.id,?2,COALESCE(d.cwd,p.root_path),?3 FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN task_working_directories d ON d.task_id=t.id WHERE t.id=?1 ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,updated_at=excluded.updated_at", params![op.task_id,session_id,chrono::Utc::now().to_rfc3339()]).map_err(err)?;
             }
             if complete_start {
                 if let Some(start_id) = op.id.strip_suffix(":dispatch") {

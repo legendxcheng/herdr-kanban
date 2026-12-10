@@ -134,7 +134,7 @@ fn eligible_owner(db: &Connection, pane: &IdlePane) -> Result<Option<Owner>, Str
             || status == "in_progress"
             || state != "valid"
             || !bound.same_identity(t)
-            || t.agent != "codex"
+            || !crate::workflow::is_codex(t)
         {
             return Err("cleanup.protected".into());
         }
@@ -245,7 +245,7 @@ impl Workflow {
         let mut exact = c.pane.clone();
         let saved = if let Some(owner) = &c.owner {
             let bound: Target = serde_json::from_str(&owner.binding).map_err(err)?;
-            exact.target.codex_resume_locks = bound.codex_resume_locks;
+            exact.target.resume_locks = bound.resume_locks;
             Some(
                 self.herdr
                     .session_id(&exact.target)?
@@ -260,8 +260,8 @@ impl Workflow {
             self.check_cleanup_candidate(&tx, project, id, c)?;
             if let (Some(owner), Some(session)) = (&c.owner, &saved) {
                 uuid::Uuid::parse_str(session).map_err(|_| "flow.session_invalid")?;
-                tx.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at,machine_id) VALUES(?1,?2,?3,?4,?5)
-                    ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at,machine_id=excluded.machine_id",
+                tx.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at,machine_id) VALUES(?1,?2,?3,?4,?5)
+                    ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at,machine_id=excluded.machine_id",
                     params![owner.task,session,owner.cwd,chrono::Utc::now().to_rfc3339(),c.pane.target.machine_id]).map_err(err)?;
             }
             tx.execute(

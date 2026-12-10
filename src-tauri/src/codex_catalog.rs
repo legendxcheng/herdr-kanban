@@ -96,7 +96,7 @@ pub fn local(cwd: &str) -> Result<Catalog, String> {
 pub fn cached(db: &Connection, machine: &str, cwd: &str) -> Result<Option<Catalog>, String> {
     let json: Option<String> = db
         .query_row(
-            "SELECT catalog FROM codex_catalog_cache WHERE machine_id=?1 AND cwd=?2",
+            "SELECT catalog FROM codex_catalog_cache WHERE machine_id=?1 AND cwd=?2 AND kind='codex'",
             params![machine, cwd],
             |r| r.get(0),
         )
@@ -131,7 +131,7 @@ impl crate::workflow::Workflow {
         match result {
             Ok(catalog) => {
                 let json = serde_json::to_string(&catalog).map_err(|e| e.to_string())?;
-                self.db.lock().map_err(|e| e.to_string())?.execute("INSERT INTO codex_catalog_cache(machine_id,cwd,catalog) VALUES(?1,?2,?3) ON CONFLICT(machine_id,cwd) DO UPDATE SET catalog=excluded.catalog", params![machine,cwd,json]).map_err(|e| e.to_string())?;
+                self.db.lock().map_err(|e| e.to_string())?.execute("INSERT INTO codex_catalog_cache(machine_id,cwd,kind,catalog) VALUES(?1,?2,'codex',?3) ON CONFLICT(machine_id,cwd,kind) DO UPDATE SET catalog=excluded.catalog", params![machine,cwd,json]).map_err(|e| e.to_string())?;
                 Ok(catalog)
             }
             Err(error) => {

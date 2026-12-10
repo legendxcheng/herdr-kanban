@@ -466,7 +466,7 @@ mod tests {
             terminal_id: "term".into(),
             agent: String::new(),
             process_id: "1:1".into(),
-            codex_resume_locks: vec![],
+            resume_locks: vec![],
             title: String::new(),
             status: "unknown".into(),
         };

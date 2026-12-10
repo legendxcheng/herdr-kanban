@@ -280,7 +280,7 @@ fn dedicated_shell_is_reserved_from_task_ownership_even_after_agent_launch() {
         terminal_id: shell.terminal_id,
         agent: "codex".into(),
         process_id: "new-process".into(),
-        codex_resume_locks: vec![],
+        resume_locks: vec![],
         title: "manual agent".into(),
         status: "idle".into(),
     };

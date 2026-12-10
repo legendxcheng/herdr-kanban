@@ -24,32 +24,7 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS session_operation_epochs(operation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL);
         CREATE TRIGGER IF NOT EXISTS resource_operation_epoch AFTER INSERT ON lifecycle_operations BEGIN
           INSERT OR IGNORE INTO session_operation_epochs SELECT NEW.id,execution_epoch FROM tasks WHERE id=NEW.task_id; END;")?;
-    let capture = |source: &str, task: &str, machine: &str, reason: &str| {
-        format!(
-        "INSERT INTO session_resources(task_id,machine_id,session,terminal_id,process_id,target_json,reason,session_id,cwd,epoch)
-         SELECT {task},{machine},json_extract({source},'$.session'),json_extract({source},'$.terminal_id'),json_extract({source},'$.process_id'),{source},'{reason}',
-           (SELECT codex_session_id FROM task_sessions WHERE task_id={task}),
-           (SELECT cwd FROM task_sessions WHERE task_id={task}),
-           COALESCE((SELECT execution_epoch FROM tasks WHERE id={task}),0)
-         WHERE {source} IS NOT NULL AND json_valid({source}) AND json_extract({source},'$.terminal_id') IS NOT NULL AND json_extract({source},'$.process_id') IS NOT NULL AND json_extract({source},'$.session') IS NOT NULL
-         ON CONFLICT(machine_id,session,terminal_id,process_id) DO UPDATE SET
-           target_json=excluded.target_json,task_id=excluded.task_id,reason=excluded.reason,state='tracked',epoch=excluded.epoch,
-           session_id=COALESCE(excluded.session_id,session_resources.session_id),cwd=COALESCE(excluded.cwd,session_resources.cwd),updated_at=CURRENT_TIMESTAMP;")
-    };
-    for (name, event) in [("insert", "INSERT"), ("update", "UPDATE OF target_json")] {
-        tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS resource_binding_{name} AFTER {event} ON task_bindings BEGIN {} END;",capture("NEW.target_json","NEW.task_id","NEW.machine_id","bound")))?;
-    }
-    tx.execute_batch("CREATE TRIGGER IF NOT EXISTS resource_binding_replace BEFORE UPDATE OF target_json ON task_bindings BEGIN
-        UPDATE session_resources SET reason='detached',updated_at=CURRENT_TIMESTAMP WHERE task_id=OLD.task_id AND target_json=OLD.target_json AND target_json<>NEW.target_json AND state<>'closed'; END;
-        CREATE TRIGGER IF NOT EXISTS resource_task_delete BEFORE DELETE ON tasks BEGIN
-        UPDATE session_resources SET reason='deleted',session_id=COALESCE((SELECT codex_session_id FROM task_sessions WHERE task_id=OLD.id),session_id),
-          cwd=COALESCE((SELECT cwd FROM task_sessions WHERE task_id=OLD.id),cwd),updated_at=CURRENT_TIMESTAMP WHERE task_id=OLD.id AND state<>'closed';
-        END;
-        CREATE TRIGGER IF NOT EXISTS resource_binding_detach BEFORE DELETE ON task_bindings BEGIN
-        UPDATE session_resources SET reason=CASE WHEN reason='deleted' THEN reason ELSE 'detached' END,
-          session_id=COALESCE((SELECT codex_session_id FROM task_sessions WHERE task_id=OLD.task_id),session_id),
-          cwd=COALESCE((SELECT cwd FROM task_sessions WHERE task_id=OLD.task_id),cwd),updated_at=CURRENT_TIMESTAMP
-          WHERE task_id=OLD.task_id AND state<>'closed'; END;")?;
+    create_triggers(&tx)?;
     if !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=22)",
         [],
@@ -79,6 +54,47 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations(version) VALUES(22)", [])?;
     }
     tx.commit()
+}
+
+/// (Re)create the triggers that capture task session identity into
+/// session_resources. Idempotent. Called from `init`, and again by migration 23
+/// after `task_sessions` is rebuilt (DROP TABLE removes its triggers).
+pub(crate) fn create_triggers(tx: &Connection) -> rusqlite::Result<()> {
+    // Trigger bodies embed column names, so a table rebuild (migration 23) leaves
+    // stale references behind. Recreate unconditionally to stay in sync.
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS resource_binding_insert;
+         DROP TRIGGER IF EXISTS resource_binding_update;
+         DROP TRIGGER IF EXISTS resource_binding_replace;
+         DROP TRIGGER IF EXISTS resource_task_delete;
+         DROP TRIGGER IF EXISTS resource_binding_detach;",
+    )?;
+    let capture = |source: &str, task: &str, machine: &str, reason: &str| {
+        format!(
+        "INSERT INTO session_resources(task_id,machine_id,session,terminal_id,process_id,target_json,reason,session_id,cwd,epoch)
+         SELECT {task},{machine},json_extract({source},'$.session'),json_extract({source},'$.terminal_id'),json_extract({source},'$.process_id'),{source},'{reason}',
+           (SELECT agent_session_id FROM task_sessions WHERE task_id={task}),
+           (SELECT cwd FROM task_sessions WHERE task_id={task}),
+           COALESCE((SELECT execution_epoch FROM tasks WHERE id={task}),0)
+         WHERE {source} IS NOT NULL AND json_valid({source}) AND json_extract({source},'$.terminal_id') IS NOT NULL AND json_extract({source},'$.process_id') IS NOT NULL AND json_extract({source},'$.session') IS NOT NULL
+         ON CONFLICT(machine_id,session,terminal_id,process_id) DO UPDATE SET
+           target_json=excluded.target_json,task_id=excluded.task_id,reason=excluded.reason,state='tracked',epoch=excluded.epoch,
+           session_id=COALESCE(excluded.session_id,session_resources.session_id),cwd=COALESCE(excluded.cwd,session_resources.cwd),updated_at=CURRENT_TIMESTAMP;")
+    };
+    for (name, event) in [("insert", "INSERT"), ("update", "UPDATE OF target_json")] {
+        tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS resource_binding_{name} AFTER {event} ON task_bindings BEGIN {} END;",capture("NEW.target_json","NEW.task_id","NEW.machine_id","bound")))?;
+    }
+    tx.execute_batch("CREATE TRIGGER IF NOT EXISTS resource_binding_replace BEFORE UPDATE OF target_json ON task_bindings BEGIN
+        UPDATE session_resources SET reason='detached',updated_at=CURRENT_TIMESTAMP WHERE task_id=OLD.task_id AND target_json=OLD.target_json AND target_json<>NEW.target_json AND state<>'closed'; END;
+        CREATE TRIGGER IF NOT EXISTS resource_task_delete BEFORE DELETE ON tasks BEGIN
+        UPDATE session_resources SET reason='deleted',session_id=COALESCE((SELECT agent_session_id FROM task_sessions WHERE task_id=OLD.id),session_id),
+          cwd=COALESCE((SELECT cwd FROM task_sessions WHERE task_id=OLD.id),cwd),updated_at=CURRENT_TIMESTAMP WHERE task_id=OLD.id AND state<>'closed';
+        END;
+        CREATE TRIGGER IF NOT EXISTS resource_binding_detach BEFORE DELETE ON task_bindings BEGIN
+        UPDATE session_resources SET reason=CASE WHEN reason='deleted' THEN reason ELSE 'detached' END,
+          session_id=COALESCE((SELECT agent_session_id FROM task_sessions WHERE task_id=OLD.task_id),session_id),
+          cwd=COALESCE((SELECT cwd FROM task_sessions WHERE task_id=OLD.task_id),cwd),updated_at=CURRENT_TIMESTAMP
+          WHERE task_id=OLD.task_id AND state<>'closed'; END;")
 }
 
 pub fn list(db: &Connection) -> Result<Vec<Resource>, String> {
@@ -227,7 +243,7 @@ mod tests {
             terminal_id: "terminal".into(),
             agent: "codex".into(),
             process_id: "10:20".into(),
-            codex_resume_locks: vec![],
+            resume_locks: vec![],
             title: String::new(),
             status: "idle".into(),
         };

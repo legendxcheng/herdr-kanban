@@ -84,7 +84,7 @@ mod tests {
             terminal_id: "terminal".into(),
             agent: "codex".into(),
             process_id: "1:2".into(),
-            codex_resume_locks: vec![],
+            resume_locks: vec![],
             title: "PRIVATE TITLE".into(),
             status: "idle".into(),
         };

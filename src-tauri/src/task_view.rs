@@ -31,7 +31,7 @@ pub(crate) fn observe_identity(
     target: &Target,
 ) -> Result<Option<String>, String> {
     herdr.validate(&target.workspace_id, target)?;
-    let session = if target.agent == "codex" {
+    let session = if crate::workflow::is_codex(target) {
         herdr.session_id(target)?
     } else {
         None
@@ -58,7 +58,7 @@ fn local(db: &Connection, task: &str) -> Result<Authorization, String> {
     let unknown_start = flow.state.as_deref() == Some("unknown");
     let read_only = binding.state == "unknown" || unknown_start;
     let operation = if read_only {
-        if target.agent != "codex"
+        if !crate::workflow::is_codex(&target)
             || [
                 &target.machine_id,
                 &target.session,

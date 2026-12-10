@@ -262,7 +262,7 @@ fn pane(name: &str) -> IdlePane {
             terminal_id: format!("term-{name}"),
             agent: "codex".into(),
             process_id: format!("pid-{name}"),
-            codex_resume_locks: vec![],
+            resume_locks: vec![],
             title: name.into(),
             status: "idle".into(),
         },

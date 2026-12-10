@@ -112,7 +112,7 @@ pub fn reset(
         return Err("reset.not_failed".into());
     }
     let snapshot: String = tx.query_row("SELECT json_object('status',status,'prompt_snapshot',prompt_snapshot,'dispatched_at',dispatched_at,'dispatched_to',dispatched_to,'completed_at',completed_at,
-        'session',(SELECT json_object('id',codex_session_id,'cwd',cwd) FROM task_sessions WHERE task_id=tasks.id),
+        'session',(SELECT json_object('id',agent_session_id,'cwd',cwd) FROM task_sessions WHERE task_id=tasks.id),
         'cwd',(SELECT cwd FROM task_working_directories WHERE task_id=tasks.id)) FROM tasks WHERE id=?1", [task], |r| r.get(0)).map_err(err)?;
     let retired = format!("retired:{request}");
     tx.execute("INSERT INTO task_execution_resets(id,task_id,epoch,retired_task_id,snapshot_json,created_at) VALUES(?1,?2,?3,?4,?5,?6)", params![request,task,expected_epoch,retired,snapshot,chrono::Utc::now().to_rfc3339()]).map_err(err)?;

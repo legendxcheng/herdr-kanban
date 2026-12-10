@@ -32,7 +32,7 @@ impl Cli {
             return Err("binding.identity_changed".into());
         }
         // Agent metadata may lag the native process. Status/idle is not a gate.
-        if live.agent != "codex" {
+        if !crate::workflow::is_codex(&live) {
             return Ok(None);
         }
         if live.process_id.rsplit(':').next() != Some(started.pid.to_string().as_str()) {

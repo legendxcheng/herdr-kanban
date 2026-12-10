@@ -41,7 +41,7 @@ fn local_submission_checks_receipt_before_stale_status_expires_without_replaying
         terminal_id: "term".into(),
         agent: "codex".into(),
         process_id: "1:2".into(),
-        codex_resume_locks: vec![],
+        resume_locks: vec![],
         title: String::new(),
         status: "idle".into(),
     };

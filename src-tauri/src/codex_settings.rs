@@ -68,12 +68,124 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         )?;
         tx.commit()?;
     }
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=23)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        let tx = db.unchecked_transaction()?;
+        // Migration 23: add `kind` to the settings tables so Codex and Claude can
+        // carry independent defaults, and rename the session column. RENAME COLUMN
+        // (SQLite 3.25+, bundled here) rewrites references in triggers and views,
+        // so existing columns such as machine_id and their triggers are preserved.
+        let has_kind: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_codex_settings') WHERE name='kind')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_kind {
+            tx.execute_batch(
+                "ALTER TABLE task_codex_settings ADD COLUMN kind TEXT NOT NULL DEFAULT 'codex';
+                 ALTER TABLE start_codex_settings ADD COLUMN kind TEXT NOT NULL DEFAULT 'codex';
+                 ALTER TABLE last_codex_settings ADD COLUMN kind TEXT NOT NULL DEFAULT 'codex';",
+            )?;
+        }
+        // Composite primary keys are part of the target shape, so a table whose
+        // primary key does not yet include kind is rebuilt in place.
+        let pk_lacks_kind = |table: &str| -> rusqlite::Result<bool> {
+            tx.query_row(
+                &format!("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE pk>0 AND name='kind')"),
+                [],
+                |r| r.get(0),
+            )
+        };
+        if pk_lacks_kind("task_codex_settings")? {
+            tx.execute_batch("
+                CREATE TABLE task_codex_settings_new (
+                    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL DEFAULT 'codex',
+                    model TEXT,
+                    effort TEXT,
+                    PRIMARY KEY(task_id, kind)
+                );
+                INSERT INTO task_codex_settings_new(task_id, kind, model, effort)
+                    SELECT task_id, kind, model, effort FROM task_codex_settings;
+                DROP TABLE task_codex_settings;
+                ALTER TABLE task_codex_settings_new RENAME TO task_codex_settings;
+            ")?;
+        }
+        if pk_lacks_kind("start_codex_settings")? {
+            tx.execute_batch("
+                CREATE TABLE start_codex_settings_new (
+                    operation_id TEXT NOT NULL REFERENCES lifecycle_operations(id),
+                    kind TEXT NOT NULL DEFAULT 'codex',
+                    model TEXT,
+                    effort TEXT,
+                    PRIMARY KEY(operation_id, kind)
+                );
+                INSERT INTO start_codex_settings_new(operation_id, kind, model, effort)
+                    SELECT operation_id, kind, model, effort FROM start_codex_settings;
+                DROP TABLE start_codex_settings;
+                ALTER TABLE start_codex_settings_new RENAME TO start_codex_settings;
+            ")?;
+        }
+        if pk_lacks_kind("codex_catalog_cache")? {
+            tx.execute_batch("
+                CREATE TABLE codex_catalog_cache_new (
+                    machine_id TEXT NOT NULL,
+                    cwd TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'codex',
+                    catalog TEXT NOT NULL,
+                    PRIMARY KEY(machine_id, cwd, kind)
+                );
+                INSERT INTO codex_catalog_cache_new(machine_id, cwd, kind, catalog)
+                    SELECT machine_id, cwd, 'codex', catalog FROM codex_catalog_cache;
+                DROP TABLE codex_catalog_cache;
+                ALTER TABLE codex_catalog_cache_new RENAME TO codex_catalog_cache;
+            ")?;
+        }
+        tx.execute_batch("
+            CREATE TABLE IF NOT EXISTS workspace_agent_settings (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL DEFAULT 'codex',
+                model TEXT,
+                effort TEXT,
+                PRIMARY KEY(project_id, kind)
+            );
+        ")?;
+        let has_old_workspace: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_codex_settings')",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_old_workspace {
+            tx.execute_batch("
+                INSERT OR IGNORE INTO workspace_agent_settings(project_id, kind, model, effort)
+                    SELECT project_id, 'codex', model, effort FROM workspace_codex_settings;
+                DROP TABLE workspace_codex_settings;
+            ")?;
+        }
+        // Guarded so a delete-and-reinit (tests, interrupted upgrades) is a no-op
+        // when the column is already renamed.
+        let has_old: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_sessions') WHERE name='codex_session_id')",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_old {
+            tx.execute_batch(
+                "ALTER TABLE task_sessions RENAME COLUMN codex_session_id TO agent_session_id;",
+            )?;
+        }
+        tx.execute_batch("INSERT INTO schema_migrations(version) VALUES(23);")?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
 pub fn read(db: &Connection, task: &str) -> Result<Settings, String> {
     db.query_row(
-        "SELECT model,effort FROM task_codex_settings WHERE task_id=?1",
+        "SELECT model,effort FROM task_codex_settings WHERE task_id=?1 AND kind='codex'",
         [task],
         |r| {
             Ok(Settings {
@@ -90,7 +202,7 @@ pub fn read(db: &Connection, task: &str) -> Result<Settings, String> {
 pub fn last(db: &Connection, project: &str) -> Result<Settings, String> {
     db.query_row(
         "SELECT s.model,s.effort FROM projects p
-        LEFT JOIN workspace_codex_settings s ON s.project_id=p.id WHERE p.id=?1",
+        LEFT JOIN workspace_agent_settings s ON s.project_id=p.id AND s.kind='codex' WHERE p.id=?1",
         [project],
         |r| {
             Ok(Settings {
@@ -130,16 +242,16 @@ pub fn save(
         }
     }
     db.execute(
-        "INSERT INTO task_codex_settings(task_id,model,effort) VALUES(?1,?2,?3)
-        ON CONFLICT(task_id) DO UPDATE SET model=excluded.model,effort=excluded.effort",
+        "INSERT INTO task_codex_settings(task_id,kind,model,effort) VALUES(?1,'codex',?2,?3)
+        ON CONFLICT(task_id,kind) DO UPDATE SET model=excluded.model,effort=excluded.effort",
         params![task, settings.model, settings.effort],
     )
     .map_err(|e| e.to_string())?;
     if remember {
         db.execute(
-            "INSERT INTO workspace_codex_settings(project_id,model,effort)
-            SELECT project_id,?2,?3 FROM tasks WHERE id=?1
-            ON CONFLICT(project_id) DO UPDATE SET model=excluded.model,effort=excluded.effort",
+            "INSERT INTO workspace_agent_settings(project_id,kind,model,effort)
+            SELECT project_id,'codex',?2,?3 FROM tasks WHERE id=?1
+            ON CONFLICT(project_id,kind) DO UPDATE SET model=excluded.model,effort=excluded.effort",
             params![task, settings.model, settings.effort],
         )
         .map_err(|e| e.to_string())?;
@@ -150,12 +262,12 @@ pub fn save(
 pub fn freeze(db: &Connection, task: &str, operation: &str) -> Result<Settings, String> {
     let settings = read(db, task)?;
     db.execute(
-        "INSERT OR IGNORE INTO start_codex_settings(operation_id,model,effort) VALUES(?1,?2,?3)",
+        "INSERT OR IGNORE INTO start_codex_settings(operation_id,kind,model,effort) VALUES(?1,'codex',?2,?3)",
         params![operation, settings.model, settings.effort],
     )
     .map_err(|e| e.to_string())?;
     db.query_row(
-        "SELECT model,effort FROM start_codex_settings WHERE operation_id=?1",
+        "SELECT model,effort FROM start_codex_settings WHERE operation_id=?1 AND kind='codex'",
         [operation],
         |r| {
             Ok(Settings {

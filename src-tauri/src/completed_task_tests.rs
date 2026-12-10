@@ -102,7 +102,7 @@ fn batch_archive_skips_guards_rolls_back_failed_item_and_preserves_history_on_re
     for id in ["first", "dispatch", "closing", "cleanup", "failed", "last"] {
         task(&db, id);
         db.execute("INSERT INTO task_bindings(task_id,session,pane_id,target_json,state) VALUES (?1,'default',?1,'{}','valid')", [id]).unwrap();
-        db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES (?1,?1,'.','now')", [id]).unwrap();
+        db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES (?1,?1,'.','now')", [id]).unwrap();
     }
     db.execute_batch("INSERT INTO dispatch_operations(id,task_id,workspace,target_json,prompt,created_at,state,had_binding)
         VALUES ('dispatch-op','dispatch','current','{}','sent once','now','unknown',1);
@@ -178,7 +178,7 @@ fn batch_delete_unresolved_tasks_is_local_cascades_and_continues_after_write_fai
     fixture(&db);
     for id in ["unresolved", "failed", "last"] {
         task(&db, id);
-        db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES (?1,?1,'.','now')", [id]).unwrap();
+        db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES (?1,?1,'.','now')", [id]).unwrap();
         db.execute("INSERT INTO task_bindings(task_id,session,pane_id,target_json,state) VALUES (?1,'default',?1,'corrupt target','valid')", [id]).unwrap();
     }
     db.execute_batch("INSERT INTO lifecycle_operations(id,task_id,kind,state,target_json,created_at)

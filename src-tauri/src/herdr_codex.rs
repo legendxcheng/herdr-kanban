@@ -55,7 +55,7 @@ impl Cli {
         {
             return Err("binding.identity_changed".into());
         }
-        if live.agent == "codex" {
+        if crate::workflow::is_codex(&live) {
             if !self.ready(&live, &info) {
                 return Err("flow.not_idle".into());
             }
@@ -155,17 +155,17 @@ impl Cli {
                 // Capture only our own newly started process, before UI input is enabled.
                 // A running binding must retain this snapshot, never recapture it.
                 #[cfg(windows)]
-                if needs_startup_locks && live.codex_resume_locks.is_empty() {
+                if needs_startup_locks && live.resume_locks.is_empty() {
                     if let Some(ids) = self.startup_session_locks(&live)? {
                         if ids.len() == 1 && ids[0] == expected {
                             self.check_target(&live).map_err(|e| e.message)?;
-                            live.codex_resume_locks = ids;
+                            live.resume_locks = ids;
                         }
                     }
                     // Herdr can report interactive readiness before Codex has
                     // finished opening the resumed thread. Full Access does not
                     // start an auto-review helper; require the single exact lock.
-                    if live.codex_resume_locks.is_empty() {
+                    if live.resume_locks.is_empty() {
                         if Instant::now() >= deadline {
                             return Err("flow.session_unverified".into());
                         }
@@ -208,11 +208,11 @@ impl Cli {
                         || observed
                             .as_ref()
                             .is_some_and(|old| !old.same_identity(&live))
-                        || (!live.agent.is_empty() && live.agent != "codex")
+                        || (!live.agent.is_empty() && !crate::workflow::is_codex(&live))
                     {
                         return Err("binding.identity_changed".into());
                     }
-                    if live.agent == "codex" && live.process_id != shell.process_id {
+                    if crate::workflow::is_codex(&live) && live.process_id != shell.process_id {
                         observed.get_or_insert_with(|| live.clone());
                         if live.status == "blocked" && !skipped_update {
                             if !self.skip_startup_update(&live, &info, name, check_current)? {
@@ -332,7 +332,7 @@ impl Cli {
         // Revalidate immediately before sending, after the ownership reservation.
         self.check_target(target)?;
         #[cfg(windows)]
-        if target.agent == "codex" {
+        if crate::workflow::is_codex(target) {
             return self.submit_windows_codex(target, prompt, check_current, received);
         }
         check()?;
@@ -399,7 +399,7 @@ impl Cli {
                 terminal_id: field(&info, "terminal_id")?.into(),
                 agent: String::new(),
                 process_id: format!("{shell}:{group}"),
-                codex_resume_locks: Vec::new(),
+                resume_locks: Vec::new(),
                 title: String::new(),
                 status: if shell_ready { "idle" } else { "unknown" }.into(),
             },
@@ -410,7 +410,7 @@ impl Cli {
         if target.agent.is_empty() {
             return target.status == "idle";
         }
-        target.agent == "codex"
+        crate::workflow::is_codex(target)
             && matches!(target.status.as_str(), "idle" | "done")
             && info.get("interactive_ready").and_then(Value::as_bool) == Some(true)
             && info.get("launch_pending").and_then(Value::as_bool) != Some(true)
@@ -441,7 +441,7 @@ fn codex_resume_session(doc: &Value, target: &Target) -> Result<Option<String>, 
     let group = info["foreground_process_group_id"]
         .as_u64()
         .ok_or("binding.identity_unknown")?;
-    if target.agent != "codex"
+    if !crate::workflow::is_codex(target)
         || info["pane_id"].as_str() != Some(&target.pane_id)
         || group == 0
         || format!("{shell}:{group}") != target.process_id
@@ -467,7 +467,7 @@ fn codex_resume_session(doc: &Value, target: &Target) -> Result<Option<String>, 
     let Some(id) = codex_resume_command_session(&argv)? else {
         return Ok(None);
     };
-    if codex_process::owns_session(group, id, &target.codex_resume_locks) {
+    if codex_process::owns_session(group, id, &target.resume_locks) {
         Ok(Some(id.into()))
     } else {
         // A failed lock observation cannot identify the active conversation.

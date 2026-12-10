@@ -482,9 +482,9 @@ impl Workflow {
             let owner = self.cleanup_check(&db, target, Some(&item.id))?;
             db.execute("UPDATE session_resources SET session_id=?4 WHERE machine_id=?1 AND session=?2 AND terminal_id=?3",params![target.machine_id,target.session,target.terminal_id,session]).map_err(err)?;
             if let Some(task) = owner {
-                db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at,machine_id)
+                db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at,machine_id)
                       SELECT t.id,?2,COALESCE(d.cwd,p.root_path),?3,?4 FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN task_working_directories d ON d.task_id=t.id WHERE t.id=?1
-                      ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,session,chrono::Utc::now().to_rfc3339(),target.machine_id]).map_err(err)?;
+                      ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,session,chrono::Utc::now().to_rfc3339(),target.machine_id]).map_err(err)?;
             }
         } else if conversation {
             self.db.lock().map_err(err)?.execute("UPDATE session_cleanup_items SET warning='session_cleanup.history_unavailable' WHERE id=?1",[&item.id]).map_err(err)?;

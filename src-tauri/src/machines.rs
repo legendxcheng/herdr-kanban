@@ -314,7 +314,7 @@ mod tests {
         crate::db::init_before_machines(&db).unwrap();
         db.execute_batch("INSERT INTO projects(id,name,root_path,herdr_workspace,created_at,herdr_session,workspace_id,sync_status) VALUES('p','legacy','C:/legacy','legacy','then','default','w1','ready');
         INSERT INTO tasks(id,project_id,name,status,prompt_json,created_at,updated_at) VALUES('t','p','old task','in_progress','{}','then','then');
-        INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES('t','old-session','C:/legacy','then');
+        INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES('t','old-session','C:/legacy','then');
         INSERT INTO workspace_exclusions(session,workspace_id) VALUES('default','w2');
         INSERT INTO dispatch_operations(id,task_id,workspace,target_json,prompt,state,created_at,had_binding) VALUES('op','t','w1','{}','never resend','unknown','then',1);").unwrap();
         let target=serde_json::json!({"session":"default","workspace_id":"w1","pane_id":"w1:p1","terminal_id":"term","agent":"codex","process_id":"1:2","title":"","status":"idle"}).to_string();
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(binding.target.unwrap().machine_id, LOCAL_ID);
         let session: (String, String) = db
             .query_row(
-                "SELECT codex_session_id,machine_id FROM task_sessions WHERE task_id='t'",
+                "SELECT agent_session_id,machine_id FROM task_sessions WHERE task_id='t'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

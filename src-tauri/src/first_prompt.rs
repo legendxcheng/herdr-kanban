@@ -36,7 +36,7 @@ pub(crate) fn unsent(db: &Connection, task: &str, op: &str) -> Result<Option<Uns
     };
     let target: Target = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     let binding: Target = serde_json::from_str(&binding).map_err(|e| e.to_string())?;
-    if target.agent != "codex"
+    if !crate::workflow::is_codex(&target)
         || !target.same_identity(&binding)
         || prompt.trim().is_empty()
         || [
@@ -159,11 +159,11 @@ impl crate::workflow::Workflow {
             )
             .map_err(|e| e.to_string())?;
             tx.execute("INSERT INTO lifecycle_operations(id,task_id,kind,state,target_json,created_at,evidence,machine_id) VALUES(?1,?2,'start','pending',?3,?4,?5,?6)", params![id,task,json,now,evidence,pending.target.machine_id]).map_err(|e| e.to_string())?;
-            tx.execute("INSERT INTO start_codex_settings(operation_id,model,effort) SELECT ?1,model,effort FROM start_codex_settings WHERE operation_id=?2", params![id,previous]).map_err(|e| e.to_string())?;
+            tx.execute("INSERT INTO start_codex_settings(operation_id,kind,model,effort) SELECT ?1,kind,model,effort FROM start_codex_settings WHERE operation_id=?2", params![id,previous]).map_err(|e| e.to_string())?;
             tx.execute("INSERT INTO operation_image_refs(operation_id,image_id) SELECT DISTINCT ?1,image_id FROM operation_image_refs WHERE operation_id IN (?2,?3)", params![id,previous,format!("{previous}:dispatch")]).map_err(|e| e.to_string())?;
             let cwd: String = tx.query_row("SELECT COALESCE(d.cwd,p.root_path) FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN task_working_directories d ON d.task_id=t.id WHERE t.id=?1",[task],|r|r.get(0)).map_err(|e| e.to_string())?;
             if let Some(session) = &expected {
-                tx.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(task_id) DO UPDATE SET codex_session_id=excluded.codex_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,session,cwd,now]).map_err(|e| e.to_string())?;
+                tx.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,session,cwd,now]).map_err(|e| e.to_string())?;
             }
             tx.execute("INSERT INTO start_requests(operation_id,project_id,workspace,cwd,prompt_json,needs_prompt,original_status,stage) SELECT ?1,project_id,?2,?3,prompt_json,1,status,'waiting_first_prompt' FROM tasks WHERE id=?4",params![id,pending.target.workspace_id,cwd,task]).map_err(|e| e.to_string())?;
             let operation = crate::workflow::Operation {

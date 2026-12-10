@@ -152,7 +152,7 @@ impl Workflow {
             || live.workspace_id != request.target.workspace_id
             || live.pane_id != request.target.pane_id
             || live.terminal_id != request.target.terminal_id
-            || live.agent != "codex"
+            || !crate::workflow::is_codex(&live)
         {
             return Err("binding.identity_changed".into());
         }

@@ -246,7 +246,7 @@ fn navigation_hides_closed_workspace_and_restores_only_the_same_identity_with_hi
         "{\"keep\":true}",
     )
     .unwrap();
-    service.db.lock().unwrap().execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES (?1,'saved-session','.','now')", [&task.id]).unwrap();
+    service.db.lock().unwrap().execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES (?1,'saved-session','.','now')", [&task.id]).unwrap();
     herdr.spaces.lock().unwrap().remove(0);
     assert_eq!(
         service
@@ -301,7 +301,7 @@ fn navigation_hides_closed_workspace_and_restores_only_the_same_identity_with_hi
             .lock()
             .unwrap()
             .query_row(
-                "SELECT codex_session_id FROM task_sessions WHERE task_id=?1",
+                "SELECT agent_session_id FROM task_sessions WHERE task_id=?1",
                 [&task.id],
                 |r| r.get::<_, String>(0)
             )
@@ -520,7 +520,7 @@ fn legacy_binding_identity_wins_over_a_stale_name_even_during_recovery() {
         terminal_id: "t".into(),
         agent: "codex".into(),
         process_id: "1".into(),
-        codex_resume_locks: Vec::new(),
+        resume_locks: Vec::new(),
         title: "".into(),
         status: "idle".into(),
     };

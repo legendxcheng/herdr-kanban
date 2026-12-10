@@ -119,7 +119,7 @@ fn live_readonly_binding_recovery() {
     db.execute("INSERT INTO projects(id,name,root_path,herdr_workspace,created_at,herdr_session,workspace_id,sync_status,machine_id) VALUES ('probe','Probe','.','probe','now',?1,?2,'ready',?3)", params![machine.session,workspace,machine.id]).unwrap();
     db.execute_batch("INSERT INTO tasks(id,project_id,name,status,created_at,updated_at) VALUES ('probe','probe','Probe','in_progress','now','now');").unwrap();
     let wrong = op();
-    db.execute("INSERT INTO task_sessions(task_id,codex_session_id,cwd,updated_at) VALUES ('probe',?1,'.','now')", [&wrong]).unwrap();
+    db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES ('probe',?1,'.','now')", [&wrong]).unwrap();
     let app = Workflow {
         db: Arc::new(Mutex::new(db)),
         herdr: Arc::new(cli),

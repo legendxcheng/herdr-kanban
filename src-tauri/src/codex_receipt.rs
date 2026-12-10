@@ -53,7 +53,9 @@ impl Cli {
         after: &str,
         expected: Option<&str>,
     ) -> Result<Option<PromptReceipt>, String> {
-        if target.agent != "codex" {
+        // This reader handles Codex-session transcripts only. Claude's transcript
+        // path is different; routing is done in Cli::prompt_receipt (ticket 5).
+        if !crate::workflow::is_codex(target) {
             return Ok(None);
         }
         let Some(id) = self.session_id(target)? else {
