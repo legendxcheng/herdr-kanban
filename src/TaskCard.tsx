@@ -49,7 +49,7 @@ export function TaskCard({ task, source, agentStatus, agentPresentation, recover
   const compact = taskColumn(task) === "in_progress";
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
-  const hasModel = !!(task.codex_settings?.model || task.codex_settings?.effort);
+  const hasModel = !!(task.agent_settings?.model || task.agent_settings?.effort);
   const statusKey = unsent ? "flow.prompt_not_sent" : task.flow?.state === "unknown" || task.binding?.operation ? recovery ? `recovery.${recovery.state}` : "task.compact_verify"
     : task.flow?.state === "failed" || task.flow?.error || task.cleanup_required || canResetTask(task) ? "task.compact_failed"
     : preparation || busy ? "task.compact_preparing" : null;
@@ -170,7 +170,7 @@ export function TaskCard({ task, source, agentStatus, agentPresentation, recover
       {agentPresentation?.diagnostic && <AgentQueryDetails diagnostic={agentPresentation.diagnostic} task={task} />}
       {compact && source && <p className="task-notice">{sourceContent}</p>}
       {compact && <p className="task-notice">{tr("priority.label")}: {tr(`priority.${task.priority}`)}</p>}
-      {(task.codex_settings?.model || task.codex_settings?.effort) && <p className="task-model" title={tr("model.startup")}>{task.codex_settings.model ?? tr("model.default")} · {task.codex_settings.effort ?? tr("model.default")}</p>}
+      {(task.agent_settings?.model || task.agent_settings?.effort) && <p className="task-model" title={tr("model.startup")}>{task.agent_settings.model ?? tr("model.default")} · {task.agent_settings.effort ?? tr("model.default")}</p>}
       {(preparation || busy) && <p role="status" className="task-notice">{tr(preparation ?? "flow.busy")}</p>}
       {task.flow?.error && <p className="error task-notice">{errorText(task.flow.error)}</p>}
       {recovery?.error && recovery.error !== task.flow?.error && <p className="error task-notice">{errorText(recovery.error)}</p>}

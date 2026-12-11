@@ -9,6 +9,25 @@ fn setup_reorder() -> (ProjectService, Arc<FakeHerdr>, Vec<Project>) {
     let projects = select_discovered(&service).projects;
     (service, herdr, projects)
 }
+
+#[test]
+fn sidebar_order_survives_external_herdr_reordering_and_never_moves_herdr() {
+    let (service, herdr, projects) = setup_reorder();
+    let expected = crate::sidebar_order::move_project(
+        &service.db.lock().unwrap(),
+        &projects[2].id,
+        Some(&projects[0].id),
+    )
+    .unwrap();
+    assert!(herdr.moves.lock().unwrap().is_empty());
+    herdr.spaces.lock().unwrap().rotate_left(1);
+    service.sync().unwrap();
+    assert_eq!(
+        crate::sidebar_order::list(&service.db.lock().unwrap()).unwrap(),
+        expected
+    );
+    assert!(herdr.moves.lock().unwrap().is_empty());
+}
 fn names(projects: &[Project]) -> Vec<&str> {
     projects.iter().map(|p| p.name.as_str()).collect()
 }

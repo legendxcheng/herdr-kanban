@@ -52,6 +52,7 @@ mod native_terminal;
 mod project_commands;
 mod project_git;
 mod project_visibility;
+mod sidebar_order;
 mod projects;
 mod prompt_reference;
 mod skill_discovery;
@@ -199,6 +200,8 @@ pub fn run() {
             project_commands::sync_projects,
             project_commands::project_git_statuses,
             project_commands::move_project,
+            project_commands::sidebar_project_order,
+            project_commands::move_sidebar_project,
             project_commands::workspace_operations,
             project_commands::recover_workspace,
             project_commands::dismiss_workspace_operation,
@@ -209,8 +212,8 @@ pub fn run() {
             commands::task_overview,
             commands::create_task,
             commands::retry_task_title,
-            commands::last_codex_settings,
-            commands::codex_model_catalog,
+            commands::last_agent_settings,
+            commands::agent_model_catalog,
             commands::update_task,
             commands::update_task_status,
             commands::delete_task,

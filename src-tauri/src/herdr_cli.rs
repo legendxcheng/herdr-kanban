@@ -12,7 +12,7 @@ pub(crate) fn agent_start_rejected_busy(error: &str) -> bool {
 
 /// This response means a process was started but is waiting at a startup UI.
 /// It must never enter the rejected-start retry/release path.
-pub(super) fn agent_start_not_ready(error: &str) -> bool {
+pub(crate) fn agent_start_not_ready(error: &str) -> bool {
     agent_start_error(error, "agent_not_ready")
 }
 

@@ -85,18 +85,20 @@ pub fn create_task(
     prompt_json: Option<String>,
     draft_id: Option<String>,
     locale: Option<String>,
-    codex_settings: Option<crate::codex_settings::Settings>,
+    agent_kind: Option<String>,
+    agent_settings: Option<crate::codex_settings::Settings>,
 ) -> Result<Task, String> {
     titles.create_configured(
         crate::task_titles::NewTask {
             project_id,
+            agent_kind: agent_kind.unwrap_or_else(|| "codex".into()),
             name,
             priority,
             prompt_json: prompt_json.unwrap_or_else(|| "{}".into()),
             draft_id,
             locale: locale.unwrap_or_else(|| "zh-CN".into()),
         },
-        codex_settings.unwrap_or_default(),
+        agent_settings.unwrap_or_default(),
     )
 }
 
@@ -108,7 +110,7 @@ pub fn update_task(
     prompt_json: String,
     priority: TaskPriority,
     draft_id: Option<String>,
-    codex_settings: Option<crate::codex_settings::Settings>,
+    agent_settings: Option<crate::codex_settings::Settings>,
 ) -> Result<(), String> {
     titles.update_configured(
         &id,
@@ -116,27 +118,37 @@ pub fn update_task(
         &prompt_json,
         priority,
         draft_id.as_deref(),
-        codex_settings.as_ref(),
+        agent_settings.as_ref(),
     )
 }
 
 #[tauri::command]
-pub fn last_codex_settings(
+pub fn last_agent_settings(
     titles: State<crate::task_titles::TaskTitles>,
     project_id: String,
+    kind: Option<String>,
 ) -> Result<crate::codex_settings::Settings, String> {
-    titles.last_codex_settings(&project_id)
+    let kind = kind
+        .as_deref()
+        .and_then(crate::workflow::AgentKind::parse)
+        .unwrap_or_default();
+    titles.last_agent_settings(&project_id, kind)
 }
 
 #[tauri::command]
-pub async fn codex_model_catalog(
+pub async fn agent_model_catalog(
     app: State<'_, Arc<crate::workflow::Workflow>>,
     project_id: String,
+    kind: Option<String>,
     refresh: Option<bool>,
 ) -> Result<crate::codex_catalog::Catalog, String> {
     let app = app.inner().clone();
+    let kind = kind
+        .as_deref()
+        .and_then(crate::workflow::AgentKind::parse)
+        .unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        app.model_catalog(&project_id, refresh.unwrap_or(false))
+        app.model_catalog(&project_id, kind, refresh.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -328,7 +340,7 @@ pub async fn search_skills(
     query: String,
     root_path: Option<String>,
     refresh: Option<bool>,
-) -> Result<Vec<crate::skill_discovery::SkillEntry>, String> {
+) -> Result<crate::skill_discovery::SkillSearchResult, String> {
     let app = app.inner().clone();
     let search = search.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {

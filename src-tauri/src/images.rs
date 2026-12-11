@@ -346,6 +346,21 @@ pub(crate) fn save_task_in(
     priority: TaskPriority,
     draft: Option<&str>,
 ) -> Result<Task, String> {
+    save_task_in_with_kind(tx, task, project, name, json, priority, draft, "codex")
+}
+
+/// Same contract, plus the agent kind recorded on creation.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_task_in_with_kind(
+    tx: &Connection,
+    task: Option<&str>,
+    project: &str,
+    name: &str,
+    json: &str,
+    priority: TaskPriority,
+    draft: Option<&str>,
+    agent_kind: &str,
+) -> Result<Task, String> {
     let ids = document_images(json)?;
     let mut total = 0;
     if let Some(draft) = draft {
@@ -393,7 +408,7 @@ pub(crate) fn save_task_in(
             .find(|item| item.id == task)
             .ok_or("task.missing")?
     } else {
-        tasks::create(&tx, project, name, priority, json)?
+        tasks::create_with_kind(&tx, project, name, priority, json, agent_kind)?
     };
     tx.execute("DELETE FROM task_image_refs WHERE task_id=?1", [&saved.id])
         .map_err(error)?;

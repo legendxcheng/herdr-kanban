@@ -124,6 +124,8 @@ pub trait TitleGenerator: Send + Sync {
 
 pub struct NewTask {
     pub project_id: String,
+    /// "codex" or "claude"; task creation records it for later launches.
+    pub agent_kind: String,
     pub name: Option<String>,
     pub prompt_json: String,
     pub priority: TaskPriority,
@@ -213,8 +215,12 @@ impl TaskTitles {
         )
     }
 
-    pub fn last_codex_settings(&self, project: &str) -> Result<crate::codex_settings::Settings, String> {
-        crate::codex_settings::last(&*self.db.lock().map_err(err)?, project)
+    pub fn last_agent_settings(
+        &self,
+        project: &str,
+        kind: crate::workflow::AgentKind,
+    ) -> Result<crate::codex_settings::Settings, String> {
+        crate::codex_settings::last(&*self.db.lock().map_err(err)?, project, kind)
     }
 
     pub fn create_configured(
@@ -238,7 +244,8 @@ impl TaskTitles {
         let name = supplied.unwrap_or_else(|| &summary.as_ref().unwrap().fallback);
         let db = self.db.lock().map_err(err)?;
         let tx = db.unchecked_transaction().map_err(err)?;
-        let mut task = images::save_task_in(
+        let kind = crate::workflow::AgentKind::parse(&input.agent_kind).unwrap_or_default();
+        let mut task = images::save_task_in_with_kind(
             &tx,
             None,
             &input.project_id,
@@ -246,9 +253,10 @@ impl TaskTitles {
             &input.prompt_json,
             input.priority,
             input.draft_id.as_deref(),
+            kind.as_str(),
         )?;
         crate::codex_settings::save(&tx, &task.id, &settings, true)?;
-        task.codex_settings = settings;
+        task.agent_settings = settings;
         if let Some(summary) = summary.filter(|s| !s.input.is_empty()) {
             let active = !self.stop.load(Ordering::Acquire) && self.available;
             tx.execute("INSERT INTO task_title_requests(task_id,id,input,state,created_ms,next_attempt_ms) VALUES(?1,?2,?3,?4,?5,?5)",
@@ -308,6 +316,9 @@ impl TaskTitles {
         if name.is_some() {
             tx.execute("UPDATE task_title_requests SET state='invalidated',edit_version=edit_version+1 WHERE task_id=?1 AND state IN ('pending','running','retry_wait','failed','interrupted')", [id]).map_err(err)?;
         }
+        let kind = crate::codex_settings::task_kind(&tx, id)?;
+        // Updates never change the kind; the stored one is reused for image ownership.
+        let _ = kind;
         images::save_task_in(
             &tx,
             Some(id),

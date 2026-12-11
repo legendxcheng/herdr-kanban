@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+pub fn default_agent_kind() -> String {
+    "codex".into()
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Project {
     #[serde(default = "crate::machines::local_id")]
@@ -68,8 +72,11 @@ pub struct Task {
     pub title_generation: Option<crate::task_titles::TitleState>,
     #[serde(default)]
     pub execution_epoch: i64,
-    pub codex_settings: crate::codex_settings::Settings,
-    pub codex_settings_editable: bool,
+    /// Agent CLI this task launches: "codex" or "claude".
+    #[serde(default = "default_agent_kind")]
+    pub agent_kind: String,
+    pub agent_settings: crate::codex_settings::Settings,
+    pub agent_settings_editable: bool,
     pub priority: TaskPriority,
     pub archived_at: Option<String>,
     pub cleanup_required: bool,

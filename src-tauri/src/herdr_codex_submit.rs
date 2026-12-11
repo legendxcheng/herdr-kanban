@@ -15,8 +15,8 @@ const RECEIPT_POLLS: usize = 60;
 const OBSERVATION_RETRIES: usize = 2;
 const OBSERVATION_RETRY_DELAY: Duration = Duration::from_millis(300);
 
-struct SubmissionState {
-    sequence: u64,
+pub(super) struct SubmissionState {
+    pub(super) sequence: u64,
     status: String,
     ready: bool,
     interactive_ready: bool,
@@ -24,7 +24,7 @@ struct SubmissionState {
 }
 
 impl SubmissionState {
-    fn parse(agent: &Value) -> Result<Self, SendError> {
+    pub(super) fn parse(agent: &Value) -> Result<Self, SendError> {
         Ok(Self {
             sequence: agent["state_change_seq"]
                 .as_u64()
@@ -39,7 +39,7 @@ impl SubmissionState {
         })
     }
 
-    fn ensure_idle(&self) -> Result<(), SendError> {
+    pub(super) fn ensure_idle(&self) -> Result<(), SendError> {
         if self.ready && matches!(self.status.as_str(), "idle" | "done") {
             Ok(())
         } else {

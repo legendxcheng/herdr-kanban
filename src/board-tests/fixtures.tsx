@@ -51,9 +51,10 @@ beforeEach(() => {
     const input = args as Record<string, string>;
     switch (command) {
       case "ensure_local_herdr": return;
-      case "last_codex_settings": return { model: null, effort: null };
-      case "codex_model_catalog": return { models: [], source: "cli_catalog", cached: false, error: null };
+      case "last_agent_settings": return { model: null, effort: null };
+      case "agent_model_catalog": return { models: [], source: "cli_catalog", cached: false, error: null };
       case "list_projects": return [];
+      case "sidebar_project_order": return [];
       case "project_git_statuses": return (args as { projectIds: string[] }).projectIds.map(project_id => ({ project_id, root_path: project.root_path, state: "branch", head: "feature/fixture" }));
       case "task_overview": return (args as { projectIds: string[] }).projectIds.map(project_id => ({
         project_id, todo: 0, done: 0, today_done: 0,

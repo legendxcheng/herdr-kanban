@@ -99,9 +99,9 @@ it("汇总派发使用远端 Workspace 和保存后的内容，成功后显示�
 it("汇总新建明确选择远端 Workspace，保存到该项目并留在汇总", async () => {
   const base = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((cmd, args, options) => {
-    if (cmd === "last_codex_settings") return Promise.resolve((args as { projectId: string }).projectId === remote.id
+    if (cmd === "last_agent_settings") return Promise.resolve((args as { projectId: string }).projectId === remote.id
       ? { model: "remote-model", effort: "high" } : { model: "local-model", effort: "low" });
-    if (cmd === "codex_model_catalog") return Promise.resolve({ models: [{ id: "remote-model", name: "Remote Model", efforts: ["high"] }], source: "cli_catalog", cached: false, error: null });
+    if (cmd === "agent_model_catalog") return Promise.resolve({ models: [{ id: "remote-model", name: "Remote Model", efforts: ["high"] }], source: "cli_catalog", cached: false, error: null });
     return base(cmd, args, options);
   });
   await enter();
@@ -115,8 +115,8 @@ it("汇总新建明确选择远端 Workspace，保存到该项目并留在汇总
   fireEvent.paste(within(form).getByRole("textbox", { name: "提示词" }), { clipboardData: { getData: (type: string) => type === "text/plain" ? "远端新任务正文" : "", files: [] } });
   fireEvent.click(within(form).getByRole("button", { name: "添加任务" }));
   await screen.findByText("新任务", { selector: ".task-name" });
-  expect(invoke).toHaveBeenCalledWith("last_codex_settings", { projectId: remote.id });
-  expect(invoke).toHaveBeenCalledWith("create_task", expect.objectContaining({ projectId: remote.id, promptJson: expect.stringContaining("远端新任务正文"), codexSettings: { model: "remote-model", effort: "high" } }));
+  expect(invoke).toHaveBeenCalledWith("last_agent_settings", { projectId: remote.id, kind: "codex" });
+  expect(invoke).toHaveBeenCalledWith("create_task", expect.objectContaining({ projectId: remote.id, promptJson: expect.stringContaining("远端新任务正文"), agentSettings: { model: "remote-model", effort: "high" } }));
   expect(screen.getByRole("button", { name: "汇总看板" }).getAttribute("aria-pressed")).toBe("true");
 });
 

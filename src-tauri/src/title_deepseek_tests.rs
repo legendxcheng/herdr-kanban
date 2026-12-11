@@ -136,7 +136,7 @@ fn database() -> Arc<Mutex<Connection>> {
     Arc::new(Mutex::new(conn))
 }
 fn task(project: &str) -> NewTask {
-    NewTask { project_id: project.into(), name: None, prompt_json: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"修复登录失败"},{"type":"mention","attrs":{"kind":"file","ref":"secret.txt","label":"引用名称"}}]}]}).to_string(), priority: TaskPriority::Normal, draft_id: None, locale: "zh-CN".into() }
+    NewTask { agent_kind: "codex".into(), project_id: project.into(), name: None, prompt_json: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"修复登录失败"},{"type":"mention","attrs":{"kind":"file","ref":"secret.txt","label":"引用名称"}}]}]}).to_string(), priority: TaskPriority::Normal, draft_id: None, locale: "zh-CN".into() }
 }
 fn service(
     db: &Arc<Mutex<Connection>>,

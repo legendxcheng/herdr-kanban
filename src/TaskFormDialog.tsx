@@ -1,7 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import type { Project, Task, TaskPriority, CodexSettings } from "./types";
-import { CodexSettingsSelect, defaultCodexSettings, sameCodexSettings } from "./CodexSettingsSelect";
+import type { Project, Task, TaskPriority, AgentSettings, AgentKind } from "./types";
+import { AgentSettingsSelect, defaultAgentSettings, sameAgentSettings } from "./AgentSettingsSelect";
 import { PromptEditor } from "./PromptEditor";
 import { PrioritySelect } from "./PrioritySelect";
 import * as api from "./api";
@@ -39,13 +39,14 @@ function TaskForm({ project, task, onClose, onSaved, panel = false, editorRef, u
   const [name, setName] = useState(task?.name ?? "");
   const [promptJson, setPromptJson] = useState(task?.prompt_json ?? emptyPrompt);
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? "normal");
-  const [codexSettings, setCodexSettings] = useState<CodexSettings>(task?.codex_settings ?? defaultCodexSettings);
-  const [savedSettings, setSavedSettings] = useState(codexSettings);
+  const [agentSettings, setAgentSettings] = useState<AgentSettings>(task?.agent_settings ?? defaultAgentSettings);
+  const [savedSettings, setSavedSettings] = useState(agentSettings);
+  const [agentKind, setAgentKind] = useState<AgentKind>(task?.agent_kind ?? "codex");
   const [settingsProjectId, setSettingsProjectId] = useState<string>();
   const settingsLoading = !task && settingsProjectId !== project.id;
   const [settingsValid, setSettingsValid] = useState(true);
   const settingsEdited = useRef(false);
-  const settingsLocked = !!task && !(task.codex_settings_editable ?? (task.status === "todo" && !task.flow?.session_id && !task.binding?.target && !["pending", "unknown"].includes(task.flow?.state ?? "") && !task.binding?.operation));
+  const settingsLocked = !!task && !(task.agent_settings_editable ?? (task.status === "todo" && !task.flow?.session_id && !task.binding?.target && !["pending", "unknown"].includes(task.flow?.state ?? "") && !task.binding?.operation));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useLocalizedMessage();
   const [imageBusy, setImageBusy] = useState(false);
@@ -56,7 +57,7 @@ function TaskForm({ project, task, onClose, onSaved, panel = false, editorRef, u
   const form = useRef<HTMLFormElement>(null);
   const initialName = useRef(task?.name ?? "");
   const [saved, setSaved] = useState({ name: task?.name ?? "", promptJson: task?.prompt_json ?? emptyPrompt, priority: task?.priority ?? "normal" });
-  const dirty = name.trim() !== saved.name.trim() || promptJson !== saved.promptJson || priority !== saved.priority || !sameCodexSettings(codexSettings, savedSettings);
+  const dirty = name.trim() !== saved.name.trim() || promptJson !== saved.promptJson || priority !== saved.priority || !sameAgentSettings(agentSettings, savedSettings);
   const [leaving, setLeaving] = useState(false);
   const leaveResolver = useRef<((allow: boolean) => void) | null>(null);
   const leaveDialog = useRef<HTMLDivElement>(null);
@@ -69,17 +70,17 @@ function TaskForm({ project, task, onClose, onSaved, panel = false, editorRef, u
     let active = true;
     settingsEdited.current = false;
     setSettingsProjectId(undefined);
-    setCodexSettings(defaultCodexSettings);
-    setSavedSettings(defaultCodexSettings);
+    setAgentSettings(defaultAgentSettings);
+    setSavedSettings(defaultAgentSettings);
     setError("");
-    api.lastCodexSettings(project.id).then(settings => {
+    api.lastAgentSettings(project.id, agentKind).then(settings => {
       if (active) {
-        if (!settingsEdited.current) { setCodexSettings(settings); setSavedSettings(settings); }
+        if (!settingsEdited.current) { setAgentSettings(settings); setSavedSettings(settings); }
         setSettingsProjectId(project.id);
       }
     }).catch(reason => { if (active) setError(String(reason)); });
     return () => { active = false; };
-  }, [project.id, task?.id]);
+  }, [project.id, task?.id, agentKind]);
 
   useEffect(() => {
     if (panel) return;
@@ -137,11 +138,11 @@ function TaskForm({ project, task, onClose, onSaved, panel = false, editorRef, u
     try {
       const ready = draft.existingId();
       const draftId = ready ? await ready : undefined;
-      if (task) await api.updateTask(task.id, name.trim() === initialName.current.trim() ? undefined : name.trim(), promptJson, priority, draftId, sameCodexSettings(codexSettings, savedSettings) ? undefined : codexSettings);
-      else await api.createTask(project.id, priority, promptJson, draftId, codexSettings);
+      if (task) await api.updateTask(task.id, name.trim() === initialName.current.trim() ? undefined : name.trim(), promptJson, priority, draftId, sameAgentSettings(agentSettings, savedSettings) ? undefined : agentSettings);
+      else await api.createTask(project.id, priority, promptJson, draftId, agentSettings, agentKind);
       initialName.current = name.trim();
       setSaved({ name: name.trim(), promptJson, priority });
-      setSavedSettings(codexSettings);
+      setSavedSettings(agentSettings);
     } catch (reason) {
       setError(String(reason));
       return false;
@@ -193,9 +194,17 @@ function TaskForm({ project, task, onClose, onSaved, panel = false, editorRef, u
           <PrioritySelect id={`${id}-priority`} label={tr("priority.label")} value={priority} onChange={setPriority} disabled={saving || readOnly} />
         </div>
         {unavailable && <p role="alert" className="error">{tr("summary.project_unavailable")}</p>}
-        {readOnly ? <p>{tr("model.startup")}: {codexSettings.model ?? tr("model.default")} · {codexSettings.effort ?? tr("model.default")}</p>
-          : <CodexSettingsSelect projectId={project.id} remote={!!project.machine_id && project.machine_id !== "local"} value={codexSettings} disabled={saving || settingsLoading} locked={settingsLocked}
-            onChange={settings => { settingsEdited.current = true; setCodexSettings(settings); }} onValid={setSettingsValid} />}
+        {!task && !readOnly && <div>
+          <label className="field-label" htmlFor={`${id}-agent`}>{tr("agent.kind")}</label>
+          <select id={`${id}-agent`} className="field-input" value={agentKind} disabled={saving}
+            onChange={event => { setAgentKind(event.target.value as AgentKind); settingsEdited.current = false; }}>
+            <option value="codex">{tr("agent.codex")}</option>
+            <option value="claude">{tr("agent.claude")}</option>
+          </select>
+        </div>}
+        {readOnly ? <p>{tr("model.startup")}: {tr(`agent.${task?.agent_kind ?? "codex"}`)} · {agentSettings.model ?? tr("model.default")} · {agentSettings.effort ?? tr("model.default")}</p>
+          : <AgentSettingsSelect projectId={project.id} kind={task?.agent_kind ?? agentKind} remote={!!project.machine_id && project.machine_id !== "local"} value={agentSettings} disabled={saving || settingsLoading} locked={settingsLocked}
+            onChange={settings => { settingsEdited.current = true; setAgentSettings(settings); }} onValid={setSettingsValid} />}
         {error && <p role="alert" className="error">{error}</p>}
       </div>
       <div className="task-form-footer">

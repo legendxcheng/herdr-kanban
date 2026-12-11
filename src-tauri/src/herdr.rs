@@ -2,7 +2,7 @@
 use crate::workflow::{Herdr, SendError, Target};
 #[path = "herdr_cli.rs"]
 mod cli;
-pub(crate) use cli::agent_start_rejected_busy;
+pub(crate) use cli::{agent_start_not_ready, agent_start_rejected_busy};
 #[cfg(all(test, windows))]
 #[path = "agent_start_tests.rs"]
 mod agent_start_tests;
@@ -28,10 +28,14 @@ mod workspace_metadata;
 use workspace_metadata::workspace_directories;
 #[path = "herdr_codex.rs"]
 mod codex;
+#[path = "herdr_claude.rs"]
+mod claude;
 #[path = "herdr_startup_prompt.rs"]
 mod startup_prompt;
 #[path = "codex_receipt.rs"]
 mod codex_receipt;
+#[path = "claude_receipt.rs"]
+mod claude_receipt;
 #[cfg(any(windows, test))]
 #[path = "herdr_codex_submit.rs"]
 mod codex_submit;
@@ -145,7 +149,7 @@ impl Cli {
             terminal_id: field(agent, "terminal_id")?.into(),
             agent: field(agent, "agent")?.into(),
             process_id: format!("{shell}:{group}"),
-            codex_resume_locks: Vec::new(),
+            resume_locks: Vec::new(),
             title: agent
                 .get("terminal_title_stripped")
                 .and_then(Value::as_str)
@@ -252,6 +256,9 @@ impl Herdr for Cli {
                 machine,
                 serde_json::json!({"method":"prompt_receipt","target":target,"prompt":prompt,"after":after,"expected":expected_session}),
             );
+        }
+        if crate::workflow::is_claude(target) {
+            return self.read_claude_prompt_receipt(target, prompt, after, expected_session);
         }
         self.read_prompt_receipt(target, prompt, after, expected_session)
     }
@@ -476,7 +483,7 @@ impl Herdr for Cli {
             terminal_id: field(pane, "terminal_id")?.into(),
             agent: String::new(),
             process_id: String::new(),
-            codex_resume_locks: Vec::new(),
+            resume_locks: Vec::new(),
             title: label.into(),
             status: "unknown".into(),
         })
@@ -508,6 +515,33 @@ impl Herdr for Cli {
         check_current: &dyn Fn() -> Result<(), String>,
     ) -> Result<Target, String> {
         self.prepare_codex_session(target, cwd, resume, name, settings, check_current)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_agent(
+        &self,
+        kind: crate::workflow::AgentKind,
+        target: &Target,
+        cwd: &str,
+        resume: Option<&str>,
+        new_session: Option<&str>,
+        name: &str,
+        settings: &crate::codex_settings::Settings,
+        check_current: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Target, String> {
+        match kind {
+            crate::workflow::AgentKind::Codex => {
+                self.prepare_codex_configured(target, cwd, resume, name, settings, check_current)
+            }
+            crate::workflow::AgentKind::Claude => self.prepare_claude_session(
+                target,
+                cwd,
+                resume,
+                new_session,
+                name,
+                settings,
+                check_current,
+            ),
+        }
     }
     fn codex_catalog(&self, cwd: &str) -> Result<crate::codex_catalog::Catalog, String> {
         if let Some(machine) = &self.remote {
@@ -585,7 +619,7 @@ impl Herdr for Cli {
             doc.pointer("/result/agent").ok_or("binding.missing")?,
         )?;
         if live.same_identity(expected) {
-            live.codex_resume_locks = expected.codex_resume_locks.clone();
+            live.resume_locks = expected.resume_locks.clone();
             Ok(live)
         } else {
             Err("binding.identity_changed".into())
@@ -642,6 +676,9 @@ impl Herdr for Cli {
         check_current: &dyn Fn() -> Result<(), String>,
         received: &dyn Fn() -> Result<bool, String>,
     ) -> Result<(), SendError> {
+        if crate::workflow::is_claude(target) {
+            return self.claude_prompt(target, prompt, check_current, received);
+        }
         #[cfg(windows)]
         { self.submit_windows_codex_mode(target, prompt, check_current, received, true, expected_session) }
         #[cfg(not(windows))]

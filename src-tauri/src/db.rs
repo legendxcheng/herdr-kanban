@@ -31,7 +31,8 @@ pub fn init(conn: &Connection) -> Result<()> {
     crate::project_visibility::init(conn)?;
     crate::machines::migrate_connection_metadata(conn)?;
     crate::session_resources::init(conn)?;
-    crate::session_cleanup::init(conn)
+    crate::session_cleanup::init(conn)?;
+    crate::sidebar_order::init(conn)
 }
 
 pub(crate) fn init_before_machines(conn: &Connection) -> Result<()> {
@@ -192,6 +193,26 @@ pub(crate) fn init_before_machines(conn: &Connection) -> Result<()> {
     crate::idle_cleanup::init(conn)?;
     crate::task_reset::init(conn)?;
     crate::workspace_terminal::init(conn)?;
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=24)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        let tx = conn.unchecked_transaction()?;
+        // Each task names the agent CLI its pane runs. Existing tasks stay Codex.
+        let has_kind: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='agent_kind')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_kind {
+            tx.execute_batch(
+                "ALTER TABLE tasks ADD COLUMN agent_kind TEXT NOT NULL DEFAULT 'codex';",
+            )?;
+        }
+        tx.execute_batch("INSERT INTO schema_migrations(version) VALUES(24);")?;
+        tx.commit()?;
+    }
     // Keep the original creation outcome and identity as evidence after dismissal.
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_operation_dismissals (

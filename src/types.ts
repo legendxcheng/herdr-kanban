@@ -49,8 +49,9 @@ export interface ProjectSnapshot { session: string; projects: Project[]; workspa
 export interface Task {
   title_generation?: { id: string; state: "pending" | "running" | "retry_wait" | "failed" | "interrupted" | "invalidated" | "succeeded"; attempts: number; next_attempt_ms: number; error: string } | null;
   execution_epoch?: number;
-  codex_settings?: CodexSettings;
-  codex_settings_editable?: boolean;
+  agent_settings?: AgentSettings;
+  agent_settings_editable?: boolean;
+  agent_kind?: "codex" | "claude";
   priority: TaskPriority;
   archived_at: string | null;
   cleanup_required: boolean;
@@ -68,13 +69,18 @@ export interface Task {
   updated_at: string;
 }
 
-export interface CodexSettings { model: string | null; effort: string | null }
-export interface CodexCatalog {
+export interface AgentSettings { model: string | null; effort: string | null }
+/** @deprecated kept for fixtures that predate agent kinds. */
+export type CodexSettings = AgentSettings;
+export type AgentKind = "codex" | "claude";
+export interface AgentCatalog {
   models: { id: string; name: string; efforts: string[] }[];
   source: string;
   cached: boolean;
   error: string | null;
 }
+/** @deprecated kept for fixtures that predate agent kinds. */
+export type CodexCatalog = AgentCatalog;
 
 export interface HerdrTarget {
   machine_id?: string;
@@ -103,6 +109,16 @@ export interface SkillEntry {
   name: string;
   description: string;
   skill_md_path: string;
+}
+
+export interface SkillDiagnostic {
+  path: string;
+  message: string;
+}
+
+export interface SkillSearchResult {
+  skills: SkillEntry[];
+  diagnostics: SkillDiagnostic[];
 }
 
 export interface HerdrAgent {

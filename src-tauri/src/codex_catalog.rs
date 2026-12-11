@@ -39,6 +39,25 @@ impl Catalog {
     }
 }
 
+/// Claude Code exposes no JSON model catalog, so the app owns a static list.
+/// The CLI only warns on unknown aliases; the app rejects them before launch.
+pub fn claude_static() -> Catalog {
+    use crate::codex_settings::{CLAUDE_EFFORTS, CLAUDE_MODELS};
+    Catalog {
+        models: CLAUDE_MODELS
+            .iter()
+            .map(|id| Model {
+                id: (*id).to_string(),
+                name: (*id).to_string(),
+                efforts: CLAUDE_EFFORTS.iter().map(|e| (*e).to_string()).collect(),
+            })
+            .collect(),
+        source: "static_catalog".into(),
+        cached: false,
+        error: None,
+    }
+}
+
 pub fn local(cwd: &str) -> Result<Catalog, String> {
     // `codex` is also the entry Herdr resolves in the pane. On Windows the fixed
     // wrapper name supports npm .cmd without interpolating any task data in cmd.
@@ -107,7 +126,15 @@ pub fn cached(db: &Connection, machine: &str, cwd: &str) -> Result<Option<Catalo
 }
 
 impl crate::workflow::Workflow {
-    pub fn model_catalog(&self, project: &str, refresh: bool) -> Result<Catalog, String> {
+    pub fn model_catalog(
+        &self,
+        project: &str,
+        kind: crate::workflow::AgentKind,
+        refresh: bool,
+    ) -> Result<Catalog, String> {
+        if kind == crate::workflow::AgentKind::Claude {
+            return Ok(claude_static());
+        }
         let (machine, cwd): (String, String) = self
             .db
             .lock()

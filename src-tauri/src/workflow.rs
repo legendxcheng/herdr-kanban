@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 
 /// The interactive agent CLI a task's pane hosts. Herdr reports the raw
 /// kind string; these helpers centralize every comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AgentKind {
+    #[default]
     Codex,
     Claude,
 }
@@ -189,6 +190,27 @@ pub trait Herdr: Send + Sync {
             return Err("model.catalog_unavailable".into());
         }
         self.prepare_codex(target, cwd, resume, name, check_current)
+    }
+    /// Launch the task's agent kind into an existing pane. `new_session` carries
+    /// the UUID a Claude task is pinned to before its first prompt.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_agent(
+        &self,
+        kind: AgentKind,
+        target: &Target,
+        cwd: &str,
+        resume: Option<&str>,
+        #[allow(unused_variables)] new_session: Option<&str>,
+        name: &str,
+        settings: &crate::codex_settings::Settings,
+        check_current: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Target, String> {
+        match kind {
+            AgentKind::Codex => {
+                self.prepare_codex_configured(target, cwd, resume, name, settings, check_current)
+            }
+            AgentKind::Claude => Err("flow.unsupported".into()),
+        }
     }
     fn machine_id(&self) -> &str {
         crate::machines::LOCAL_ID

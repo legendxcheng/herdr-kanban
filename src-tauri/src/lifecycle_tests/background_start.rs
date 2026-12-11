@@ -82,13 +82,13 @@ fn catalog_cache_is_directory_scoped_and_offline_choices_cannot_start_unvalidate
         .unwrap()
         .execute("UPDATE projects SET root_path='other' WHERE id='p2'", [])
         .unwrap();
-    assert!(!app.model_catalog("p1", false).unwrap().cached);
+    assert!(!app.model_catalog("p1", crate::workflow::AgentKind::Codex, false).unwrap().cached);
     fake.0.lock().unwrap().catalog_error = true;
-    assert!(app.model_catalog("p1", false).unwrap().cached);
-    let offline = app.model_catalog("p1", true).unwrap();
+    assert!(app.model_catalog("p1", crate::workflow::AgentKind::Codex, false).unwrap().cached);
+    let offline = app.model_catalog("p1", crate::workflow::AgentKind::Codex, true).unwrap();
     assert!(offline.cached);
     assert_eq!(offline.error.as_deref(), Some("model.catalog_unavailable"));
-    assert!(app.model_catalog("p2", false).is_err());
+    assert!(app.model_catalog("p2", crate::workflow::AgentKind::Codex, false).is_err());
     assert_eq!(
         fake.0.lock().unwrap().catalog_directories,
         vec![".", ".", "other"]
@@ -150,7 +150,7 @@ fn invalid_model_fails_before_pane_allocation_and_can_be_corrected() {
     );
     assert_eq!(fake.0.lock().unwrap().created, 0);
     assert!(fake.0.lock().unwrap().sent.is_empty());
-    assert!(crate::tasks::list(&app.db.lock().unwrap(), "p1").unwrap()[0].codex_settings_editable);
+    assert!(crate::tasks::list(&app.db.lock().unwrap(), "p1").unwrap()[0].agent_settings_editable);
     crate::codex_settings::save(&app.db.lock().unwrap(), "a", &Default::default(), false).unwrap();
     app.start_task("a", "first", &op()).unwrap();
 }

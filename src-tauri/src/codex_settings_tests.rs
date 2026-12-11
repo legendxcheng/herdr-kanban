@@ -73,38 +73,38 @@ fn workspace_migration_uses_each_newest_retained_task_and_preserves_defaults() {
     let db = legacy_database();
     crate::db::init(&db).unwrap();
     assert_eq!(
-        last(&db, "a").unwrap(),
+        last(&db, "a", AgentKind::Codex).unwrap(),
         Settings {
             model: Some("first-model".into()),
             effort: Some("high".into()),
         }
     );
     assert_eq!(
-        last(&db, "b").unwrap(),
+        last(&db, "b", AgentKind::Codex).unwrap(),
         Settings {
             model: Some("second-model".into()),
             effort: Some("low".into()),
         }
     );
     assert_eq!(
-        last(&db, "tie").unwrap(),
+        last(&db, "tie", AgentKind::Codex).unwrap(),
         Settings {
             model: Some("tie-model".into()),
             effort: None,
         }
     );
-    assert_eq!(last(&db, "empty").unwrap(), Settings::default());
-    assert_eq!(last(&db, "defaults").unwrap(), Settings::default());
+    assert_eq!(last(&db, "empty", AgentKind::Codex).unwrap(), Settings::default());
+    assert_eq!(last(&db, "defaults", AgentKind::Codex).unwrap(), Settings::default());
 
     // A later edit, task deletion or restart must not re-run the backfill.
-    let saved = last(&db, "a").unwrap();
+    let saved = last(&db, "a", AgentKind::Codex).unwrap();
     save(&db, "b-new", &Settings::default(), false).unwrap();
     db.execute("DELETE FROM tasks WHERE project_id='a'", [])
         .unwrap();
     crate::db::init(&db).unwrap();
-    assert_eq!(last(&db, "a").unwrap(), saved);
+    assert_eq!(last(&db, "a", AgentKind::Codex).unwrap(), saved);
     assert_eq!(
-        last(&db, "b").unwrap().model.as_deref(),
+        last(&db, "b", AgentKind::Codex).unwrap().model.as_deref(),
         Some("second-model")
     );
     db.execute("DELETE FROM projects WHERE id='a'", []).unwrap();
@@ -149,7 +149,7 @@ fn workspace_migration_is_atomic_and_can_retry_after_failure() {
     db.execute_batch("DROP TRIGGER reject_migration;").unwrap();
     init(&db).unwrap();
     assert_eq!(
-        last(&db, "a").unwrap().model.as_deref(),
+        last(&db, "a", AgentKind::Codex).unwrap().model.as_deref(),
         Some("first-model")
     );
 }

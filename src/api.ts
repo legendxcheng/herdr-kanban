@@ -2,8 +2,8 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { tr } from "./i18n";
 import type {
-  CodexSettings, CodexCatalog, AgentSnapshot, AgentDiagnostic,
-  Machine, SavedMachine, EnrollmentStatus, WorkspaceChoices, NavigationState, Project, ProjectGitStatus, ProjectSnapshot, WorkspaceOperation, Task, TaskSummary, TaskPriority, FileEntry, SkillEntry, HerdrAgent, DispatchRecord,
+  AgentSettings, AgentCatalog, AgentKind, AgentSnapshot, AgentDiagnostic,
+  Machine, SavedMachine, EnrollmentStatus, WorkspaceChoices, NavigationState, Project, ProjectGitStatus, ProjectSnapshot, WorkspaceOperation, Task, TaskSummary, TaskPriority, FileEntry, SkillSearchResult, HerdrAgent, DispatchRecord,
 } from "./types";
 
 // Projects
@@ -24,6 +24,9 @@ export const syncProjects = (machineId?: string) => machineId && machineId !== "
 export const projectGitStatuses = (projectIds: string[]) => invoke<ProjectGitStatus[]>("project_git_statuses", { projectIds });
 export const moveProject = (projectId: string, beforeProjectId: string | null) =>
   invoke<ProjectSnapshot>("move_project", { projectId, beforeProjectId });
+export const sidebarProjectOrder = () => invoke<string[]>("sidebar_project_order");
+export const moveSidebarProject = (projectId: string, beforeProjectId: string | null) =>
+  invoke<string[]>("move_sidebar_project", { projectId, beforeProjectId });
 export const workspaceOperations = (machineId?: string) => machineId && machineId !== "local" ? invoke<WorkspaceOperation[]>("workspace_operations", { machineId }) : invoke<WorkspaceOperation[]>("workspace_operations");
 export const dismissWorkspaceOperation = (operationId: string) => invoke<void>("dismiss_workspace_operation", { operationId });
 export const createProject = (name: string, rootPath: string, operationId: string, machineId?: string) => invoke<Project>("create_project", { name, rootPath, operationId, ...(machineId && machineId !== "local" ? { machineId } : {}) });
@@ -39,13 +42,13 @@ export const taskOverview = (projectIds: string[], dayStart: string, dayEnd: str
 export const listTasks = (projectId: string) => invoke<Task[]>("list_tasks", { projectId });
 export const boardTasks = (projectIds: string[]) => invoke<Task[]>("board_tasks", { projectIds });
 export const taskSummary = (projectIds: string[]) => invoke<TaskSummary[]>("task_summary", { projectIds });
-export const createTask = (projectId: string, priority: TaskPriority, promptJson: string, draftId?: string, codexSettings?: CodexSettings) =>
-  invoke<Task>("create_task", { projectId, priority, promptJson, draftId, locale: document.documentElement.lang, ...(codexSettings ? { codexSettings } : {}) });
+export const createTask = (projectId: string, priority: TaskPriority, promptJson: string, draftId?: string, agentSettings?: AgentSettings, agentKind?: AgentKind) =>
+  invoke<Task>("create_task", { projectId, priority, promptJson, draftId, locale: document.documentElement.lang, ...(agentSettings ? { agentSettings } : {}), ...(agentKind ? { agentKind } : {}) });
 export const retryTaskTitle = (id: string, requestId: string) => invoke<void>("retry_task_title", { id, requestId });
-export const updateTask = (id: string, name: string | undefined, promptJson: string, priority: TaskPriority, draftId?: string, codexSettings?: CodexSettings) =>
-  invoke<void>("update_task", { id, name, promptJson, priority, draftId, ...(codexSettings ? { codexSettings } : {}) });
-export const lastCodexSettings = (projectId: string) => invoke<CodexSettings>("last_codex_settings", { projectId });
-export const codexModelCatalog = (projectId: string, refresh = false) => invoke<CodexCatalog>("codex_model_catalog", { projectId, refresh });
+export const updateTask = (id: string, name: string | undefined, promptJson: string, priority: TaskPriority, draftId?: string, agentSettings?: AgentSettings) =>
+  invoke<void>("update_task", { id, name, promptJson, priority, draftId, ...(agentSettings ? { agentSettings } : {}) });
+export const lastAgentSettings = (projectId: string, kind: AgentKind = "codex") => invoke<AgentSettings>("last_agent_settings", { projectId, kind });
+export const agentModelCatalog = (projectId: string, kind: AgentKind = "codex", refresh = false) => invoke<AgentCatalog>("agent_model_catalog", { projectId, kind, refresh });
 export interface PromptImage { id: string; name: string; mime: string; bytes: number; width: number; height: number }
 export const openImageDraft = (projectId: string, taskId?: string) => invoke<string>("open_image_draft", { projectId, taskId });
 export const importPromptImage = (draftId: string, name: string, mime: string, data: string) => invoke<PromptImage>("import_prompt_image", { draftId, name, mime, data });
@@ -85,7 +88,7 @@ export const deleteCompletedTasks = (projectId: string, taskIds: string[]) =>
 export const searchFiles = (rootPath: string, query: string, projectId?: string, refresh = false) =>
   invoke<FileEntry[]>("search_files", { rootPath, query, ...(projectId ? { projectId } : {}), ...(refresh ? { refresh: true } : {}) });
 export const searchSkills = (rootPath: string, query: string, projectId?: string, refresh = false) =>
-  invoke<SkillEntry[]>("search_skills", { rootPath, query, ...(projectId ? { projectId } : {}), ...(refresh ? { refresh: true } : {}) });
+  invoke<SkillSearchResult>("search_skills", { rootPath, query, ...(projectId ? { projectId } : {}), ...(refresh ? { refresh: true } : {}) });
 export const prepareMentionSearch = (rootPath: string, projectId: string) =>
   invoke<void>("prepare_mention_search", { rootPath, projectId });
 export const readFileContent = (absPath: string, projectId?: string) =>

@@ -1,5 +1,14 @@
 //! Task-owned startup choices; defaults are intentionally not resolved into a model.
+use crate::workflow::AgentKind;
 use rusqlite::{Connection, OptionalExtension, params};
+
+/// Alias models Claude Code accepts on `--model`. Kept as a static list because
+/// the CLI has no JSON catalog command; refresh it when upstream aliases change.
+pub const CLAUDE_MODELS: &[&str] = &[
+    "default", "best", "fable", "sonnet", "opus", "haiku", "sonnet[1m]", "opus[1m]",
+    "fable[1m]", "opusplan",
+];
+pub const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,26 +21,56 @@ impl Settings {
     pub fn explicit(&self) -> bool {
         self.model.is_some() || self.effort.is_some()
     }
+    /// Shape check that applies to every kind; kind-specific membership is
+    /// checked by `validate_for`.
     pub fn validate(&self) -> Result<(), String> {
         for value in [&self.model, &self.effort].into_iter().flatten() {
             if value.is_empty()
                 || value.len() > 160
                 || !value
                     .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-._/".contains(&c))
+                    .all(|c| c.is_ascii_alphanumeric() || b"-._/[]".contains(&c))
             {
                 return Err("model.invalid_settings".into());
             }
         }
         Ok(())
     }
+    /// Claude's CLI only warns on an unknown model or effort, so the app has to
+    /// reject unsupported values itself.
+    pub fn validate_for(&self, kind: AgentKind) -> Result<(), String> {
+        self.validate()?;
+        if kind != AgentKind::Claude {
+            return Ok(());
+        }
+        if let Some(model) = &self.model {
+            if !CLAUDE_MODELS.contains(&model.as_str()) {
+                return Err("model.unavailable".into());
+            }
+        }
+        if let Some(effort) = &self.effort {
+            if !CLAUDE_EFFORTS.contains(&effort.as_str()) {
+                return Err("model.effort_unavailable".into());
+            }
+        }
+        Ok(())
+    }
+    /// Codex startup arguments. Claude uses `args_for` instead.
     pub fn args(&self) -> Vec<String> {
+        self.args_for(AgentKind::Codex)
+    }
+    pub fn args_for(&self, kind: AgentKind) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(model) = &self.model {
             args.extend(["--model".into(), model.clone()]);
         }
         if let Some(effort) = &self.effort {
-            args.extend(["-c".into(), format!("model_reasoning_effort=\"{effort}\"")]);
+            match kind {
+                AgentKind::Codex => {
+                    args.extend(["-c".into(), format!("model_reasoning_effort=\"{effort}\"")])
+                }
+                AgentKind::Claude => args.extend(["--effort".into(), effort.clone()]),
+            }
         }
         args
     }
@@ -183,9 +222,25 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The agent kind a task launches. Missing rows fall back to Codex so legacy
+/// callers keep their previous behaviour.
+pub fn task_kind(db: &Connection, task: &str) -> Result<AgentKind, String> {
+    let kind: Option<String> = db
+        .query_row("SELECT agent_kind FROM tasks WHERE id=?1", [task], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(kind
+        .as_deref()
+        .and_then(AgentKind::parse)
+        .unwrap_or(AgentKind::Codex))
+}
+
+/// The task's own settings. Kind comes from the task row so a task can never
+/// read another kind's row.
 pub fn read(db: &Connection, task: &str) -> Result<Settings, String> {
     db.query_row(
-        "SELECT model,effort FROM task_codex_settings WHERE task_id=?1 AND kind='codex'",
+        "SELECT model,effort FROM task_codex_settings WHERE task_id=?1
+         AND kind=COALESCE((SELECT agent_kind FROM tasks WHERE id=?1),'codex')",
         [task],
         |r| {
             Ok(Settings {
@@ -199,11 +254,11 @@ pub fn read(db: &Connection, task: &str) -> Result<Settings, String> {
     .map_err(|e| e.to_string())
 }
 
-pub fn last(db: &Connection, project: &str) -> Result<Settings, String> {
+pub fn last(db: &Connection, project: &str, kind: AgentKind) -> Result<Settings, String> {
     db.query_row(
         "SELECT s.model,s.effort FROM projects p
-        LEFT JOIN workspace_agent_settings s ON s.project_id=p.id AND s.kind='codex' WHERE p.id=?1",
-        [project],
+        LEFT JOIN workspace_agent_settings s ON s.project_id=p.id AND s.kind=?2 WHERE p.id=?1",
+        params![project, kind.as_str()],
         |r| {
             Ok(Settings {
                 model: r.get(0)?,
@@ -231,28 +286,31 @@ pub fn save(
     settings: &Settings,
     remember: bool,
 ) -> Result<(), String> {
-    settings.validate()?;
+    let kind = task_kind(db, task)?;
+    settings.validate_for(kind)?;
     if read(db, task)? != *settings && !editable(db, task)? {
         return Err("model.settings_locked".into());
     }
     if settings.explicit() && (remember || read(db, task)? != *settings) {
         let (machine,cwd): (String,String) = db.query_row("SELECT p.machine_id,p.root_path FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=?1", [task], |r| Ok((r.get(0)?,r.get(1)?))).map_err(|e| e.to_string())?;
-        if let Some(catalog) = crate::codex_catalog::cached(db, &machine, &cwd)? {
-            catalog.validate(settings)?;
+        if kind == AgentKind::Codex {
+            if let Some(catalog) = crate::codex_catalog::cached(db, &machine, &cwd)? {
+                catalog.validate(settings)?;
+            }
         }
     }
     db.execute(
-        "INSERT INTO task_codex_settings(task_id,kind,model,effort) VALUES(?1,'codex',?2,?3)
+        "INSERT INTO task_codex_settings(task_id,kind,model,effort) VALUES(?1,?4,?2,?3)
         ON CONFLICT(task_id,kind) DO UPDATE SET model=excluded.model,effort=excluded.effort",
-        params![task, settings.model, settings.effort],
+        params![task, settings.model, settings.effort, kind.as_str()],
     )
     .map_err(|e| e.to_string())?;
     if remember {
         db.execute(
             "INSERT INTO workspace_agent_settings(project_id,kind,model,effort)
-            SELECT project_id,'codex',?2,?3 FROM tasks WHERE id=?1
+            SELECT project_id,?4,?2,?3 FROM tasks WHERE id=?1
             ON CONFLICT(project_id,kind) DO UPDATE SET model=excluded.model,effort=excluded.effort",
-            params![task, settings.model, settings.effort],
+            params![task, settings.model, settings.effort, kind.as_str()],
         )
         .map_err(|e| e.to_string())?;
     }
@@ -260,14 +318,15 @@ pub fn save(
 }
 
 pub fn freeze(db: &Connection, task: &str, operation: &str) -> Result<Settings, String> {
+    let kind = task_kind(db, task)?;
     let settings = read(db, task)?;
     db.execute(
-        "INSERT OR IGNORE INTO start_codex_settings(operation_id,kind,model,effort) VALUES(?1,'codex',?2,?3)",
-        params![operation, settings.model, settings.effort],
+        "INSERT OR IGNORE INTO start_codex_settings(operation_id,kind,model,effort) VALUES(?1,?4,?2,?3)",
+        params![operation, settings.model, settings.effort, kind.as_str()],
     )
     .map_err(|e| e.to_string())?;
     db.query_row(
-        "SELECT model,effort FROM start_codex_settings WHERE operation_id=?1 AND kind='codex'",
+        "SELECT model,effort FROM start_codex_settings WHERE operation_id=?1",
         [operation],
         |r| {
             Ok(Settings {

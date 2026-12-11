@@ -31,6 +31,8 @@ pub(crate) fn observe_identity(
     target: &Target,
 ) -> Result<Option<String>, String> {
     herdr.validate(&target.workspace_id, target)?;
+    // Only Codex reports its conversation through Herdr; Claude's ID is stored
+    // by this app when the session is launched.
     let session = if crate::workflow::is_codex(target) {
         herdr.session_id(target)?
     } else {
@@ -58,7 +60,7 @@ fn local(db: &Connection, task: &str) -> Result<Authorization, String> {
     let unknown_start = flow.state.as_deref() == Some("unknown");
     let read_only = binding.state == "unknown" || unknown_start;
     let operation = if read_only {
-        if !crate::workflow::is_codex(&target)
+        if target.kind().is_none()
             || [
                 &target.machine_id,
                 &target.session,

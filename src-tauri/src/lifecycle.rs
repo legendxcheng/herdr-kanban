@@ -321,6 +321,21 @@ impl Workflow {
         }
         Ok(id)
     }
+    /// Persist a session ID this app chose (Claude), after identity checks.
+    pub(crate) fn save_known_session(
+        &self,
+        task: &str,
+        op: &str,
+        cwd: &str,
+        id: &str,
+    ) -> Result<(), String> {
+        uuid::Uuid::parse_str(id).map_err(|_| "flow.session_invalid")?;
+        self.check_running()?;
+        let db = self.db.lock().map_err(err)?;
+        ensure_operation(&db, task, op)?;
+        db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at) VALUES (?1,?2,?3,?4) ON CONFLICT(task_id) DO UPDATE SET agent_session_id=excluded.agent_session_id,cwd=excluded.cwd,updated_at=excluded.updated_at",params![task,id,cwd,now()]).map_err(err)?;
+        Ok(())
+    }
     pub(crate) fn activate(&self, task: &str, op: &str, target: &Target) -> Result<(), String> {
         let mut db = self.db.lock().map_err(err)?;
         let tx = db.transaction().map_err(err)?;
@@ -372,16 +387,22 @@ impl Workflow {
                 }
             };
             progress("preparing_window")?;
+            let kind = crate::codex_settings::task_kind(&*self.db.lock().map_err(err)?, task)?;
             let b = self.binding(task)?;
             let saved = view(&*self.db.lock().map_err(err)?, task)?.session_id;
             // A retained task pane (e.g. completion without a session ID) still owns its conversation.
             if let Some(target) = b.target {
                 if self.herdr.pane_exists(&target)? {
                     let live = self.herdr.validate(&workspace, &target)?;
-                    if !crate::workflow::is_codex(&live) {
-                        return Err("flow.codex_required".into());
+                    if live.kind() != Some(kind) {
+                        return Err("flow.agent_required".into());
                     }
-                    self.save_session(task, op, &live, &cwd, None)?;
+                    if kind == crate::workflow::AgentKind::Claude {
+                        // The pane's conversation UUID is the task's stored one.
+                        self.save_known_session(task, op, &cwd, saved.as_deref().ok_or("flow.session_missing")?)?;
+                    } else {
+                        self.save_session(task, op, &live, &cwd, None)?;
+                    }
                     self.activate(task, op, &live)?;
                     return Ok(Outcome::default());
                 }
@@ -399,11 +420,14 @@ impl Workflow {
                 return Err("dispatch.empty".into());
             }
             let settings = crate::codex_settings::freeze(&*self.db.lock().map_err(err)?, task, op)?;
-            settings.validate()?;
+            settings.validate_for(kind)?;
             // SSH helpers and Herdr's panes can resolve different Codex environments.
             // Let Herdr launch remote tasks with the frozen arguments even when the
             // helper cannot run `codex debug models`; keep the local preflight.
-            if settings.explicit() && self.herdr.machine_id() == crate::machines::LOCAL_ID {
+            if kind == crate::workflow::AgentKind::Codex
+                && settings.explicit()
+                && self.herdr.machine_id() == crate::machines::LOCAL_ID
+            {
                 progress("checking_model")?;
                 self.herdr.codex_catalog(&cwd)?.validate(&settings)?;
                 self.check_flow(task, op)?;
@@ -431,15 +455,24 @@ impl Workflow {
             touched = true;
             progress("starting_agent")?;
             self.check_flow(task, op)?;
-            if saved.is_none() {
+            // The argv launcher is Codex-specific; Claude always starts in the pane
+            // and receives its first prompt through the normal dispatch path.
+            if saved.is_none() && kind == crate::workflow::AgentKind::Codex {
                 return self.start_with_prompt(task, op, &target, &cwd, prompt, &settings, progress);
             }
+            let new_session = if saved.is_none() && kind == crate::workflow::AgentKind::Claude {
+                Some(uuid::Uuid::new_v4().to_string())
+            } else {
+                None
+            };
             let live = self
                 .herdr
-                .prepare_codex_configured(
+                .prepare_agent(
+                    kind,
                     &target,
                     &cwd,
                     saved.as_deref(),
+                    new_session.as_deref(),
                     &format!("kb-{}", &op.replace('-', "")[..24]),
                     &settings,
                     &|| self.check_flow(task, op),
@@ -449,7 +482,13 @@ impl Workflow {
                     error
                 })?;
             self.reserve_target(task, op, &live)?;
-            self.save_session(task, op, &live, &cwd, saved.as_deref())?;
+            if kind == crate::workflow::AgentKind::Claude {
+                // Claude's id is pinned by this app, not reported by the CLI.
+                let known = new_session.as_deref().or(saved.as_deref()).ok_or("flow.session_missing")?;
+                self.save_known_session(task, op, &cwd, known)?;
+            } else {
+                self.save_session(task, op, &live, &cwd, saved.as_deref())?;
+            }
             self.with_operation(task, op, |db| {
                 db.execute(
                     "UPDATE task_bindings SET state='valid' WHERE task_id=?1",
@@ -466,8 +505,11 @@ impl Workflow {
                     &format!("{op}:dispatch"),
                     Some(op),
                 )?;
-                // Some integrations only report an ID after the first prompt.
-                let _ = self.save_session(task, op, &live, &cwd, None);
+                // Codex may report its ID only after the first prompt; Claude's is
+                // already pinned above.
+                if kind == crate::workflow::AgentKind::Codex {
+                    let _ = self.save_session(task, op, &live, &cwd, None);
+                }
             }
             self.activate(task, op, &live)?;
             Ok(Outcome::default())
@@ -505,12 +547,21 @@ impl Workflow {
                 self.reserve_target(task, op, &target)?;
                 if self.herdr.pane_exists(&target)? {
                     let live = self.herdr.validate(&workspace, &target)?;
-                    if !crate::workflow::is_codex(&live) {
-                        return Err("flow.codex_required".into());
+                    let kind = crate::codex_settings::task_kind(&*self.db.lock().map_err(err)?, task)?;
+                    if live.kind() != Some(kind) {
+                        return Err("flow.agent_required".into());
                     }
                     // Refresh from this exact live occupant; an old saved ID is not sufficient.
-                    self.save_session(task, op, &live, &cwd, None)?
-                        .ok_or("flow.session_missing")?;
+                    // Claude's ID is pinned by this app and cannot be re-observed.
+                    if kind == crate::workflow::AgentKind::Claude {
+                        let stored: bool = self.db.lock().map_err(err)?.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM task_sessions WHERE task_id=?1)",
+                            [task], |r| r.get(0)).map_err(err)?;
+                        if !stored { return Err("flow.session_missing".into()); }
+                    } else {
+                        self.save_session(task, op, &live, &cwd, None)?
+                            .ok_or("flow.session_missing")?;
+                    }
                     let runtime=self.herdr.capture_runtime(&live)?;
                     crate::session_resources::save_runtime(&*self.db.lock().map_err(err)?,&runtime)?;
                     close_attempted = true;

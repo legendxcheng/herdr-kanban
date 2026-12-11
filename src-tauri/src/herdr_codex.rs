@@ -331,6 +331,9 @@ impl Cli {
         check()?;
         // Revalidate immediately before sending, after the ownership reservation.
         self.check_target(target)?;
+        if crate::workflow::is_claude(target) {
+            return self.claude_prompt(target, prompt, check_current, received);
+        }
         #[cfg(windows)]
         if crate::workflow::is_codex(target) {
             return self.submit_windows_codex(target, prompt, check_current, received);
@@ -410,7 +413,7 @@ impl Cli {
         if target.agent.is_empty() {
             return target.status == "idle";
         }
-        crate::workflow::is_codex(target)
+        target.kind().is_some()
             && matches!(target.status.as_str(), "idle" | "done")
             && info.get("interactive_ready").and_then(Value::as_bool) == Some(true)
             && info.get("launch_pending").and_then(Value::as_bool) != Some(true)

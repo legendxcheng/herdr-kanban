@@ -18,7 +18,7 @@ pub fn list_visible(db: &Connection, projects: &[String]) -> Result<Vec<Task>, S
 
 fn list_scope(db: &Connection, scope: &str, visible_only: bool) -> Result<Vec<Task>, String> {
     let mut stmt = db.prepare("SELECT t.id,t.project_id,t.name,t.status,t.prompt_json,t.prompt_snapshot,
-        t.dispatched_at,t.dispatched_to,t.created_at,t.updated_at,t.priority,t.execution_epoch FROM tasks t
+        t.dispatched_at,t.dispatched_to,t.created_at,t.updated_at,t.priority,t.execution_epoch,t.agent_kind FROM tasks t
         WHERE t.project_id IN (SELECT value FROM json_each(?1)) AND t.archived_at IS NULL
         AND (?2=0 OR EXISTS (SELECT 1 FROM projects p JOIN project_visibility v ON v.project_id=p.id
             WHERE p.id=t.project_id AND v.visible=1 AND (p.workspace_id IS NULL OR p.sync_status!='missing')))
@@ -29,8 +29,9 @@ fn list_scope(db: &Connection, scope: &str, visible_only: bool) -> Result<Vec<Ta
             Ok(Task {
                 title_generation: None,
                 execution_epoch: row.get(11)?,
-                codex_settings: Default::default(),
-                codex_settings_editable: false,
+                agent_kind: row.get(12)?,
+                agent_settings: Default::default(),
+                agent_settings_editable: false,
                 id: row.get(0)?,
                 project_id: row.get(1)?,
                 name: row.get(2)?,
@@ -56,8 +57,8 @@ fn list_scope(db: &Connection, scope: &str, visible_only: bool) -> Result<Vec<Ta
     let mut tasks = rows.collect::<Result<Vec<_>, _>>().map_err(err)?;
     for task in &mut tasks {
         task.title_generation = crate::task_titles::view(db, &task.id)?;
-        task.codex_settings = crate::codex_settings::read(db, &task.id)?;
-        task.codex_settings_editable = crate::codex_settings::editable(db, &task.id)?;
+        task.agent_settings = crate::codex_settings::read(db, &task.id)?;
+        task.agent_settings_editable = crate::codex_settings::editable(db, &task.id)?;
         task.binding = Some(crate::workflow::binding(db, &task.id)?);
         task.flow = Some(crate::lifecycle::view(db, &task.id)?);
         task.cleanup_required = cleanup_required(db, &task.id)?;
@@ -72,12 +73,24 @@ pub fn create(
     priority: TaskPriority,
     prompt: &str,
 ) -> Result<Task, String> {
+    create_with_kind(db, project, name, priority, prompt, "codex")
+}
+
+pub fn create_with_kind(
+    db: &Connection,
+    project: &str,
+    name: &str,
+    priority: TaskPriority,
+    prompt: &str,
+    agent_kind: &str,
+) -> Result<Task, String> {
     let now = chrono::Utc::now().to_rfc3339();
     let task = Task {
         title_generation: None,
         execution_epoch: 0,
-        codex_settings: Default::default(),
-        codex_settings_editable: true,
+        agent_kind: agent_kind.into(),
+        agent_settings: Default::default(),
+        agent_settings_editable: true,
         id: uuid::Uuid::new_v4().to_string(),
         project_id: project.into(),
         name: name.into(),
@@ -94,8 +107,8 @@ pub fn create(
         archived_at: None,
         cleanup_required: false,
     };
-    db.execute("INSERT INTO tasks(id,project_id,name,status,prompt_json,created_at,updated_at,priority) VALUES (?1,?2,?3,?4,?5,?6,?6,?7)",
-        params![task.id, project, name, task.status.as_str(), task.prompt_json, task.created_at, priority.as_str()]).map_err(err)?;
+    db.execute("INSERT INTO tasks(id,project_id,name,status,prompt_json,created_at,updated_at,priority,agent_kind) VALUES (?1,?2,?3,?4,?5,?6,?6,?7,?8)",
+        params![task.id, project, name, task.status.as_str(), task.prompt_json, task.created_at, priority.as_str(), agent_kind]).map_err(err)?;
     Ok(task)
 }
 

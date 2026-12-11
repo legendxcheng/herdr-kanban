@@ -37,10 +37,10 @@ fn reset_preserves_task_content_and_history_but_next_start_uses_a_new_session() 
         assert_eq!(task.prompt_json, original.prompt_json);
         assert_eq!(task.created_at, original.created_at);
         assert_eq!(task.priority, original.priority);
-        assert_eq!(task.codex_settings, original.codex_settings);
+        assert_eq!(task.agent_settings, original.agent_settings);
         assert_eq!(task.status, crate::models::TaskStatus::Todo);
         assert_eq!(task.execution_epoch, 1);
-        assert!(task.codex_settings_editable);
+        assert!(task.agent_settings_editable);
         assert!(task.flow.unwrap().operation_id.is_none());
         let (owner, state, prompt): (String, String, String) = db
             .query_row(
@@ -235,9 +235,9 @@ fn reset_keeps_image_ownership_references_and_settings_editable_without_changing
     let task=crate::tasks::list(&db,"p1").unwrap().remove(0);
     assert_eq!(task.prompt_json,document);
     assert_eq!(task.priority,crate::models::TaskPriority::Urgent);
-    assert_eq!(task.codex_settings,settings);
-    assert!(task.codex_settings_editable);
-    assert_eq!(crate::codex_settings::last(&db,"p1").unwrap(),settings);
+    assert_eq!(task.agent_settings,settings);
+    assert!(task.agent_settings_editable);
+    assert_eq!(crate::codex_settings::last(&db, "p1", crate::workflow::AgentKind::Codex).unwrap(),settings);
     assert_eq!(db.query_row("SELECT COUNT(*) FROM task_image_refs WHERE task_id='a'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(db.query_row("SELECT COUNT(*) FROM operation_image_refs WHERE operation_id=?1",[&flow],|r|r.get::<_,i64>(0)).unwrap(),1);
 }

@@ -25,9 +25,10 @@ function deferred<T>() {
 }
 function mockResources(implementation: (command: string, args: unknown) => unknown) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "last_codex_settings") return { model: null, effort: null };
-    if (command === "codex_model_catalog") return { models: [], source: "cli_catalog", cached: false, error: null };
-    return implementation(command, args);
+    if (command === "last_agent_settings") return { model: null, effort: null };
+    if (command === "agent_model_catalog") return { models: [], source: "cli_catalog", cached: false, error: null };
+    const result = await implementation(command, args);
+    return command === "search_skills" && Array.isArray(result) ? { skills: result, diagnostics: [] } : result;
   });
 }
 beforeEach(() => {
@@ -90,7 +91,7 @@ it.each(["@", "$"])("shows empty results for %s and Escape dismisses the popover
 });
 
 it("prewarms on opening and lets current input finish before a stale query", async () => {
-  const first = deferred<unknown[]>();
+  const first = deferred<unknown>();
   const queries: string[] = [];
   mockResources(async (command, args) => {
     if (command !== "search_skills") return;
@@ -106,10 +107,43 @@ it("prewarms on opening and lets current input finish before a stale query", asy
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)); });
   expect(queries).toEqual(["a", "ab", "abc"]);
   await screen.findByText("remote-skill");
-  await act(async () => first.resolve([{ ...skill, name: "stale" }]));
+  await act(async () => first.resolve({ skills: [{ ...skill, name: "stale" }], diagnostics: [{ path: "old/path", message: "old warning" }] }));
   await screen.findByText("remote-skill");
   expect(queries).toEqual(["a", "ab", "abc"]);
   expect(screen.queryByText("stale")).toBeNull();
+  expect(screen.queryByText("old warning")).toBeNull();
+});
+
+it("keeps partial skill results selectable by keyboard and shows the failing path and reason", async () => {
+  mockResources(async command => command === "search_skills" ? {
+    skills: [skill], diagnostics: [{ path: "D:/work/.agents/skills/broken", message: "Access denied (os error 5)" }],
+  } : undefined);
+  render(form()); paste("$remote");
+  await screen.findByText("remote-skill");
+  expect(screen.getByText("部分技能未能读取")).toBeTruthy();
+  expect(screen.queryByText("没有匹配的技能")).toBeNull();
+  fireEvent.click(screen.getByText("查看路径和原因"));
+  expect(screen.getByText("D:/work/.agents/skills/broken")).toBeTruthy();
+  expect(screen.getByText("Access denied (os error 5)")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "提示词" }), { key: "Enter" });
+  expect(document.querySelector(".mention-chip")?.textContent).toContain("remote-skill");
+  expect(document.querySelector(".mention-popover")).toBeNull();
+});
+
+it("distinguishes an incomplete local scan from no matches and refreshes without losing the prompt", async () => {
+  let calls = 0;
+  mockResources(async command => command === "search_skills" ? ++calls === 1 ? {
+    skills: [], diagnostics: [{ path: "E:/skills/cycle", message: "mention.skill_link_cycle" }],
+  } : { skills: [skill], diagnostics: [] } : undefined);
+  render(form({ ...project, machine_id: "local" })); paste("draft $remote");
+  await screen.findByText("部分技能未能读取");
+  expect(screen.queryByText("没有匹配的技能")).toBeNull();
+  expect(screen.getByText("检测到循环链接，已跳过")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "刷新候选列表" }));
+  await screen.findByText("remote-skill");
+  expect(screen.queryByText("部分技能未能读取")).toBeNull();
+  expect(screen.getByRole("textbox", { name: "提示词" }).textContent).toBe("draft $remote");
+  expect(invoke).toHaveBeenCalledWith("search_skills", { rootPath: project.root_path, query: "remote", refresh: true });
 });
 
 it("isolates same-path projects and does not let a stalled remote search block local lookup", async () => {
