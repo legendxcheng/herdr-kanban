@@ -1,6 +1,6 @@
 # Kanban 代码结构与关键流程分析
 
-更新日期：2026-12-10（Claude Code 支持前置改造，部分落地）。引入 `AgentKind` 并完成 schema 23 迁移（会话列更名、设置表按 kind 泛化），行为保持不变；Claude 启动、提交、回执与设置分叉尚未实现。441 项 Rust 测试通过（1 项既有 DeepSeek 网络用例在全量并发下偶发失败，单独运行通过），前端 356 项测试及生产构建通过。详见 4.3。
+更新日期：2026-12-11（Claude Code 支持完成打包，commit `00c65d0`）。在 schema 23/24 基础上完成 tickets 3–7：`prepare_claude_session` 负责 `--kind claude` 启动与 `--session-id` 预置；两道对话框（工作目录信任 / Bypass 权限）白名单自动应答（三重校验模式）；`herdr agent prompt` 提交路径；`claude_receipt.rs` 读 `~/.claude/projects/` JSONL 做回执；按 kind 分叉的设置/目录（Codex 保持原路径，Claude 走静态别名白名单）；前端 `AgentSettingsSelect` 组件与任务新建时的 Agent 类型下拉。453 Rust 测试通过，358 前端测试，真实链路验收通过。打包：`Herdr-Kanban-0.1.0-windows-x64-setup.exe`，SHA256: `83496d4b6f2bd61f7a42d86b263ef5e2bb7208b8210b1c6541cae8e0f1aa2a1b`。
 
 交付更新（2026-11-25，技能链接修复重新打包）：`build_kanban.bat -NoPause -NoOpen` 成功生成 Windows x64 NSIS 安装包，采用当前工作区完整源码快照，包含既有 Workspace 排序等未提交改动。273 个源码及构建配置文件与快照哈希一致；正式 Release helper 可发现隔离正常软链接，Stone 原目录在本次进程环境下仍返回 Windows 448 并附带具体路径。安装包 `release/kanban/0.1.0/Herdr-Kanban-0.1.0-windows-x64-setup.exe` 为 5,171,245 字节，SHA-256 `08e2675ec421f3b59684cdcc4ff85d63f88d5a5929d5ea95492318c696177bf3`，与原始 NSIS 产物及校验文件一致。构建日志、来源和产物记录位于 `release/kanban/logs/`，共同标识为 `20261125-082602`（构建日志进程后缀 `50688`）。未安装，独立桌面启动后的效果待用户验证；详见[技能链接验证](docs/verification/2026-11-25-skill-links.md)。
 
