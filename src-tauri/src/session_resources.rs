@@ -167,28 +167,39 @@ pub fn released(db: &Connection, target: &Target) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn claim_deleted(db: &Connection, id: i64) -> rusqlite::Result<bool> {
+    db.execute(
+        "UPDATE session_resources SET state='releasing'
+         WHERE id=?1 AND reason='deleted' AND state='tracked'",
+        [id],
+    )
+    .map(|changed| changed == 1)
+}
+
 /// One bounded attempt per known deletion. Discovery alone never authorizes a close.
 pub fn drain_deleted(app: &crate::workflow::Workflow) -> Result<(), String> {
-    let resources = list(&*app.db.lock().map_err(|e| e.to_string())?)?;
-    for resource in resources
-        .into_iter()
-        .filter(|r| r.reason == "deleted" && r.state == "tracked")
-        .take(16)
-    {
-        app.check_running()?;
-        let claimed = app
-            .db
-            .lock()
-            .map_err(|e| e.to_string())?
-            .execute(
-                "UPDATE session_resources SET state='releasing' WHERE id=?1 AND state='tracked'",
-                [resource.id],
+    let ids = {
+        let db = app.db.lock().map_err(|e| e.to_string())?;
+        let mut query = db
+            .prepare(
+                "SELECT id FROM session_resources WHERE reason='deleted' AND state='tracked'
+                 ORDER BY id DESC LIMIT 16",
             )
             .map_err(|e| e.to_string())?;
-        if claimed != 1 {
+        query
+            .query_map([], |row| row.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?
+    };
+    for id in ids {
+        app.check_running()?;
+        let claimed = claim_deleted(&*app.db.lock().map_err(|e| e.to_string())?, id)
+            .map_err(|e| e.to_string())?;
+        if !claimed {
             continue;
         }
-        let (mut state, error) = match app.release_deleted_resource(resource.id) {
+        let (mut state, error) = match app.release_deleted_resource(id) {
             Ok(batch) => batch
                 .items
                 .first()
@@ -203,8 +214,9 @@ pub fn drain_deleted(app: &crate::workflow::Workflow) -> Result<(), String> {
             .lock()
             .map_err(|e| e.to_string())?
             .execute(
-                "UPDATE session_resources SET state=?2,error=?3 WHERE id=?1",
-                params![resource.id, state, error],
+                "UPDATE session_resources SET state=?2,error=?3
+                 WHERE id=?1 AND reason='deleted' AND state='releasing'",
+                params![id, state, error],
             )
             .map_err(|e| e.to_string())?;
     }

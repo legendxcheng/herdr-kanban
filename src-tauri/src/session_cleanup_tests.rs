@@ -3,6 +3,7 @@ use crate::workflow::{Herdr, SendError};
 use std::sync::Mutex;
 #[derive(Default)]
 struct Fake {
+    before_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     targets: Mutex<Vec<Target>>,
     closed: Mutex<Vec<String>>,
     uncertain: Mutex<bool>,
@@ -65,6 +66,9 @@ impl Herdr for Fake {
         r: &Runtime,
         check: &dyn Fn() -> Result<(), String>,
     ) -> Result<(), SendError> {
+        if let Some(change) = self.before_close.lock().unwrap().take() {
+            change();
+        }
         check().map_err(|message| SendError {
             message,
             uncertain: false,
@@ -204,6 +208,8 @@ fn deleted_resource_is_closed_and_remains_queryable_until_confirmed() {
     let resource = crate::session_resources::list(&app.db.lock().unwrap())
         .unwrap()
         .remove(0);
+    assert!(crate::session_resources::claim_deleted(&app.db.lock().unwrap(), resource.id).unwrap());
+    assert!(!crate::session_resources::claim_deleted(&app.db.lock().unwrap(), resource.id).unwrap());
     let report = app.release_deleted_resource(resource.id).unwrap();
     assert_eq!(report.items[0].state, "closed");
     assert!(
@@ -291,6 +297,102 @@ fn active_writer_and_expired_preview_never_close() {
     );
     assert!(fake.closed.lock().unwrap().is_empty());
 }
+#[test]
+fn automatic_cleanup_rechecks_deleted_ownership_at_close() {
+    let (app, fake) = fixture();
+    let t = target("late-rebind");
+    crate::session_resources::record(&app.db.lock().unwrap(), "gone", &t, "deleted").unwrap();
+    fake.targets.lock().unwrap().push(t.clone());
+    let db = app.db.clone();
+    *fake.before_close.lock().unwrap() = Some(Box::new(move || {
+        let db = db.lock().unwrap();
+        db.execute("UPDATE tasks SET status='todo'", []).unwrap();
+        db.execute(
+            "INSERT INTO task_bindings(task_id,session,pane_id,target_json,state)
+            VALUES('t','default',?1,?2,'valid')",
+            params![t.pane_id, serde_json::to_string(&t).unwrap()],
+        )
+        .unwrap();
+    }));
+    crate::session_resources::drain_deleted(&app).unwrap();
+    assert!(fake.closed.lock().unwrap().is_empty());
+    assert!(app.binding("t").unwrap().target.is_some());
+}
+
+#[test]
+fn rebinding_a_claimed_resource_revokes_deleted_card_cleanup() {
+    let (app, fake) = fixture();
+    let t = target("rebound");
+    let id = {
+        let db = app.db.lock().unwrap();
+        crate::session_resources::record(&db, "gone", &t, "deleted").unwrap();
+        let id = crate::session_resources::list(&db).unwrap()[0].id;
+        assert!(crate::session_resources::claim_deleted(&db, id).unwrap());
+        db.execute("UPDATE tasks SET status='todo'", []).unwrap();
+        id
+    };
+    bind(&app, &t);
+    fake.targets.lock().unwrap().push(t);
+    assert_eq!(
+        app.release_deleted_resource(id).unwrap_err(),
+        "cleanup.stale"
+    );
+    crate::session_resources::drain_deleted(&app).unwrap();
+    assert!(fake.closed.lock().unwrap().is_empty());
+    assert_eq!(
+        crate::session_resources::list(&app.db.lock().unwrap()).unwrap()[0].reason,
+        "bound"
+    );
+}
+
+#[test]
+fn deleted_worker_skips_unrelated_resources_and_drains_sixteen_at_a_time() {
+    let (app, fake) = fixture();
+    let work = crate::db::read_cost_tests::count_work(&app.db.lock().unwrap());
+    let drain = || {
+        work.store(0, std::sync::atomic::Ordering::Relaxed);
+        crate::session_resources::drain_deleted(&app).unwrap();
+        work.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let empty = drain();
+    {
+        let db = app.db.lock().unwrap();
+        for i in 0..300 {
+            crate::session_resources::record(&db, "", &target(&format!("other{i}")), "history")
+                .unwrap();
+        }
+    }
+    let idle = drain();
+    assert!(
+        idle <= empty + 10,
+        "hundreds of VM steps: {empty} -> {idle}"
+    );
+    for i in 0..17 {
+        let t = target(&format!("deleted{i}"));
+        crate::session_resources::record(&app.db.lock().unwrap(), "gone", &t, "deleted").unwrap();
+        fake.targets.lock().unwrap().push(t);
+    }
+    drain();
+    assert_eq!(
+        *fake.closed.lock().unwrap(),
+        (1..=16)
+            .rev()
+            .map(|i| format!("deleted{i}"))
+            .collect::<Vec<_>>()
+    );
+    drain();
+    drain();
+    let closed = fake.closed.lock().unwrap();
+    assert_eq!(closed.len(), 17);
+    assert_eq!(closed[16], "deleted0");
+    assert_eq!(
+        crate::session_resources::list(&app.db.lock().unwrap())
+            .unwrap()
+            .len(),
+        300
+    );
+}
+
 #[test]
 fn deleted_card_worker_does_not_close_discovered_or_reset_resources() {
     let (app, fake) = fixture();

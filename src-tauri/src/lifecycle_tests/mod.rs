@@ -447,6 +447,7 @@ mod background_start;
 mod completion;
 mod archive;
 mod recovery;
+mod recovery_cost;
 mod binding_recovery;
 mod manual_binding;
 mod first_prompt;

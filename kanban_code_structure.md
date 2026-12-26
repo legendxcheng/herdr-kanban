@@ -1,5 +1,7 @@
 # Kanban 代码结构与关键流程分析
 
+更新日期：2026-12-26。SQLite 读取优化（GitHub #61–#65）。schema 25 保留未决派发唯一约束，新增派发历史复合索引、两类未知操作和删除资源的部分索引。后台核验改从未知操作定位任务，删除资源清理按批领取并复核归属。隔离大库、桌面数据与验证限制见[SQLite 读取验收](docs/verification/2026-12-26-sqlite-reads.md)。
+
 更新日期：2026-12-11（Claude Code 支持完成打包，commit `00c65d0`）。在 schema 23/24 基础上完成 tickets 3–7：`prepare_claude_session` 负责 `--kind claude` 启动与 `--session-id` 预置；两道对话框（工作目录信任 / Bypass 权限）白名单自动应答（三重校验模式）；`herdr agent prompt` 提交路径；`claude_receipt.rs` 读 `~/.claude/projects/` JSONL 做回执；按 kind 分叉的设置/目录（Codex 保持原路径，Claude 走静态别名白名单）；前端 `AgentSettingsSelect` 组件与任务新建时的 Agent 类型下拉。453 Rust 测试通过，358 前端测试，真实链路验收通过。打包：`Herdr-Kanban-0.1.0-windows-x64-setup.exe`，SHA256: `83496d4b6f2bd61f7a42d86b263ef5e2bb7208b8210b1c6541cae8e0f1aa2a1b`。
 
 交付更新（2026-11-25，技能链接修复重新打包）：`build_kanban.bat -NoPause -NoOpen` 成功生成 Windows x64 NSIS 安装包，采用当前工作区完整源码快照，包含既有 Workspace 排序等未提交改动。273 个源码及构建配置文件与快照哈希一致；正式 Release helper 可发现隔离正常软链接，Stone 原目录在本次进程环境下仍返回 Windows 448 并附带具体路径。安装包 `release/kanban/0.1.0/Herdr-Kanban-0.1.0-windows-x64-setup.exe` 为 5,171,245 字节，SHA-256 `08e2675ec421f3b59684cdcc4ff85d63f88d5a5929d5ea95492318c696177bf3`，与原始 NSIS 产物及校验文件一致。构建日志、来源和产物记录位于 `release/kanban/logs/`，共同标识为 `20261125-082602`（构建日志进程后缀 `50688`）。未安装，独立桌面启动后的效果待用户验证；详见[技能链接验证](docs/verification/2026-11-25-skill-links.md)。
@@ -575,6 +577,8 @@ Task 上的 `binding`、`flow` 是列表返回的派生字段，不写入旧 tas
 `flow.can_repair_resume` 是后端派生的人工恢复能力：最近 start 为 failed/unknown，启动快照明确无需提示词，或无快照的旧记录同时具有已派发时间与保存会话；该次操作没有派发记录或启动输入记录，且任务没有未决派发。字段默认 false，无数据库迁移。正常绑定仍按既有规则开放；pending 和其他 unknown 不因人工选择跳过未决操作处理。
 
 ### 4.3 数据路径、迁移与约束
+
+版本 25 的 `db::migrate_read_indexes` 在业务表创建及旧版迁移结束后执行。派发记录使用普通索引 `(task_id, state)` 支持任务模型设置可编辑性和绑定复核，保留原有 `one_pending_dispatch` 部分唯一索引。未知启动、未知派发和待领取的删除资源各有一个部分索引。四个索引及版本记录由同一事务提交，失败后可重试。普通看板与 All Tasks 仍共用任务组装规则和既有 IPC。
 
 2026-10-26 升级兼容修复：`db::init` 在 schema 13 后执行 `machines::migrate_connection_metadata`（schema 14）。早期 schema 12 的 machines 表可能没有 `helper_name` / `host_identity`；迁移通过 `PRAGMA table_info` 识别缺列，在同一事务中仅补缺列并写入版本 14，保留已有连接身份和已验证元数据。缺失的元数据保持 NULL，由正式连接检查填充；不清库、不重建项目及任务。覆盖两列缺失、单列缺失、两列已存在、重复初始化与保留历史的回归；故障真实数据库副本已完成 Tauri → Devpc 连接 → Workspace 列表验证，见本次 Workspace 验证记录。
 
@@ -1159,6 +1163,8 @@ Windows 进程查询可能先观察到 shell，而 Herdr 的 Agent 注册状态�
 
 ### 6.6.6 任务自动核验、原终端只读查看与自动重连（2026-11-07，GitHub #46）
 
+候选发现和回执尝试使用不同节奏。`Recovery::poll` 每轮结束后等待 500 毫秒再查询，以未知启动和未知派发的任务 ID 集合定位未归档任务，按创建时间及 ID 排序并通过 `Candidate::read` 复核当前状态。同一任务只入队一次，发现历史记录本身不授予执行权限。既有回执退避、离线探测、并发和外部写入规则保持不变。
+
 2026-11-11 人工绑定与查看修正：普通有效绑定的 `view_task` / `validate_view` 仅核对终端与进程身份，不查询或比较 Codex 会话；当前对话无 ID 上报、与旧恢复记录不同，都不阻止连接。`task_view::check_session` 仅用于未决操作的只读查看，缺少 ID 报 `flow.session_unverified`，明确不同 ID 报 `flow.session_mismatch`。自动精确 resume 仍保留会话和写锁核验及原有 5 秒观察上限；未核实状态沿用有界只读重连，不改变发送结果。
 
 `Workflow::repair` 以用户选择的目标为准，在无 SQLite 锁时读取候选并确认终端/进程仍存在，不调用会话识别。保存事务检查未决操作、机器、占用、执行代次及原绑定未变化；绑定替换与删除旧 `task_sessions` 定位记录同时提交，失败回滚。只清除自动恢复指针，不删除 Codex 对话历史；完成任务时沿用 `save_session` 从实际终端采集当前会话，再决定能否关闭和供下次恢复。仅同一进程沿用原启动写锁证据，绑定本身不启动、发送或关闭终端。测试位于 `lifecycle_tests/manual_binding.rs`、`binding_recovery.rs`；无新数据库迁移或 IPC。真实无 ID 上报的远端及原生桌面验收见[验证记录](docs/verification/2026-11-11-manual-binding.md)。
@@ -1362,6 +1368,8 @@ Herdr 对外仍使用 `Cli` 与 `Herdr`。内部 `herdr_cli` 承担进程执行�
 Windows npm 安装的 Codex 恢复：`herdr_codex` 严格识别 node + 官方 codex.js 的启动参数，`codex_process` 仅查询前景进程的唯一直接 codex.exe 子进程锁，并在读取前后复核归属；子进程不可查询、枚举错误、歧义或锁集合变化均拒绝确认。真实 devpc 已验证恢复原会话且派发次数不增加。
 
 ## Session 资源跟踪与全局清理（2026-11-12）
+
+删除卡片后的后台清理与手动清单分开读取。`session_resources::drain_deleted` 只取原因是 deleted、状态为 tracked 的资源 ID，按 ID 降序每轮最多 16 条。领取时再次匹配原因和状态，随后按主键核对 releasing 记录。自动关闭在领取清理项、记录会话及发出关闭请求前复核目标身份和删除归属，重新绑定会撤销原清理资格。后台结果只更新仍属该删除流程的记录。手动全局预览和历史查询仍使用原范围。
 
 - `session_resources.rs`：schema 22 资源台账不引用 tasks 外键。绑定新增／变化、删除及解除绑定通过 SQLite trigger 同事务记录目标、来源任务、恢复指针及执行代次；创建与启动回执在任务有效性检查前留下记录。迁移补录绑定、生命周期／派发、Pane 分配和隔离执行中的明确目标，历史记录不授权自动关闭。删除任务只做本地事务；应用后台串行领取已知删除资源，每个目标做一次有界关闭，失败／未知保留记录。
 - `session_cleanup.rs`：持久化批次及固定目标清单，预览有效期十分钟。扫描已登记机器配置的 session 的所有实时 Workspace 中的唯一 `kanban` Tab；离线、停用、重复同名 Tab 和逐 Pane 读取失败单独返回。执行前再次检查全库 InProgress 绑定，按 Workspace 协调创建与关闭，以领取记录阻止绑定和写入。真正运行的启动／派发／完成通过 `session_activity.rs` 区分于历史 unknown；已确认清理的旧执行改归 retired 审计范围，保留原状态和提示词，不重发。旧空闲清理的 unknown 可由明确确认的新清理接管，原审计事实保留。

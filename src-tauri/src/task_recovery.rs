@@ -198,10 +198,17 @@ impl Recovery {
         }
         let candidates = {
             let db = self.app.db.lock().map_err(err)?;
-            let mut statement = db.prepare("SELECT t.id FROM tasks t WHERE t.archived_at IS NULL
-                AND (EXISTS(SELECT 1 FROM lifecycle_operations o WHERE o.task_id=t.id AND o.state='unknown' AND o.kind='start')
-                  OR EXISTS(SELECT 1 FROM dispatch_operations d WHERE d.task_id=t.id AND d.state='unknown'))
-                ORDER BY t.created_at,t.id").map_err(err)?;
+            // IN folds duplicate task IDs, including a start with a linked dispatch.
+            // Candidate::read still checks the current operation and ownership.
+            let mut statement = db
+                .prepare(
+                    "SELECT t.id FROM tasks t WHERE t.archived_at IS NULL AND t.id IN (
+                        SELECT task_id FROM lifecycle_operations WHERE state='unknown' AND kind='start'
+                        UNION ALL
+                        SELECT task_id FROM dispatch_operations WHERE state='unknown'
+                     ) ORDER BY t.created_at,t.id",
+                )
+                .map_err(err)?;
             let ids = statement
                 .query_map([], |r| r.get::<_, String>(0))
                 .map_err(err)?

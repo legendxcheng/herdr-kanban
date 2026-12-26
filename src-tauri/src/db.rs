@@ -1,6 +1,10 @@
 use rusqlite::{Connection, Result};
 use std::path::PathBuf;
 
+#[cfg(test)]
+#[path = "read_cost_tests.rs"]
+pub(crate) mod read_cost_tests;
+
 /// Keep this guard alive until shutdown, so restart recovery cannot race a sender.
 pub fn lock_database(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
@@ -32,7 +36,31 @@ pub fn init(conn: &Connection) -> Result<()> {
     crate::machines::migrate_connection_metadata(conn)?;
     crate::session_resources::init(conn)?;
     crate::session_cleanup::init(conn)?;
-    crate::sidebar_order::init(conn)
+    crate::sidebar_order::init(conn)?;
+    migrate_read_indexes(conn)
+}
+
+fn migrate_read_indexes(conn: &Connection) -> Result<()> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=25)",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    // The partial unique index only covers pending/unknown, not sent history.
+    tx.execute_batch(
+        "CREATE INDEX dispatch_task_state ON dispatch_operations(task_id,state);
+         CREATE INDEX recovery_starts ON lifecycle_operations(task_id)
+            WHERE state='unknown' AND kind='start';
+         CREATE INDEX recovery_dispatches ON dispatch_operations(task_id)
+            WHERE state='unknown';
+         CREATE INDEX deleted_resource_queue ON session_resources(id)
+            WHERE reason='deleted' AND state='tracked';
+         INSERT INTO schema_migrations(version) VALUES(25);",
+    )?;
+    tx.commit()
 }
 
 pub(crate) fn init_before_machines(conn: &Connection) -> Result<()> {

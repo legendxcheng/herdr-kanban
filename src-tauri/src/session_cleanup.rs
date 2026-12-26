@@ -400,9 +400,19 @@ impl Workflow {
         }
         Ok(())
     }
-    fn release_cleanup_item(&self, item: &Item) -> Result<(), String> {
+    fn release_cleanup_item(&self, item: &Item, deleted_id: Option<i64>) -> Result<(), String> {
         let _scope = crate::remote_control::Scope::enter();
         let target = &item.target;
+        let check_owner = |db: &Connection| {
+            // Manual cleanup can include Todo bindings. Automatic cleanup loses
+            // authority as soon as a new binding replaces its deletion claim.
+            if let Some(id) = deleted_id {
+                if !claimed_deleted_target(db, id)?.same_identity(target) {
+                    return Err("binding.identity_changed".into());
+                }
+            }
+            self.cleanup_check(db, target, Some(&item.id))
+        };
         let gate = crate::lifecycle::pane_allocation::workspace_lock(
             &target.machine_id,
             &target.session,
@@ -413,7 +423,7 @@ impl Workflow {
         {
             let mut db = self.db.lock().map_err(err)?;
             let tx = db.transaction().map_err(err)?;
-            let owner = self.cleanup_check(&tx, target, Some(&item.id))?;
+            let owner = check_owner(&tx)?;
             if tx.execute("UPDATE session_cleanup_items SET state='claimed',owner_task=?2 WHERE id=?1 AND state='ready'",params![item.id,owner]).map_err(err)?!=1{return Err("cleanup.stale".into());}
             tx.commit().map_err(err)?;
         }
@@ -479,7 +489,7 @@ impl Workflow {
         } else { None };
         if let Some(session) = session {
             let db = self.db.lock().map_err(err)?;
-            let owner = self.cleanup_check(&db, target, Some(&item.id))?;
+            let owner = check_owner(&db)?;
             db.execute("UPDATE session_resources SET session_id=?4 WHERE machine_id=?1 AND session=?2 AND terminal_id=?3",params![target.machine_id,target.session,target.terminal_id,session]).map_err(err)?;
             if let Some(task) = owner {
                 db.execute("INSERT INTO task_sessions(task_id,agent_session_id,cwd,updated_at,machine_id)
@@ -501,7 +511,7 @@ impl Workflow {
         let check = || {
             let mut db = self.db.lock().map_err(err)?;
             let tx = db.transaction().map_err(err)?;
-            self.cleanup_check(&tx, target, Some(&item.id))?;
+            check_owner(&tx)?;
             tx.execute("INSERT OR IGNORE INTO session_cleanup_idle_releases SELECT i.batch_id,i.ordinal,?1 FROM idle_cleanup_items i JOIN idle_cleanup_batches b ON b.id=i.batch_id WHERE i.state='unknown' AND b.state<>'running' AND b.machine_id=?2 AND b.session=?3 AND json_extract(i.candidate_json,'$.pane.target.terminal_id')=?4",params![item.id,target.machine_id,target.session,target.terminal_id]).map_err(err)?;
             tx.execute(
                 "UPDATE session_cleanup_items SET state='closing' WHERE id=?1",
@@ -534,6 +544,10 @@ impl Workflow {
         }
     }
     pub fn execute_session_cleanup(&self, id: &str) -> Result<Batch, String> {
+        self.execute_cleanup_batch(id, None)
+    }
+
+    fn execute_cleanup_batch(&self, id: &str, deleted_id: Option<i64>) -> Result<Batch, String> {
         {
             let db = self.db.lock().map_err(err)?;
             let (state, created): (String, i64) = db
@@ -558,7 +572,7 @@ impl Workflow {
             .iter()
             .filter(|i| i.state == "ready")
         {
-            if let Err(error) = self.release_cleanup_item(item) {
+            if let Err(error) = self.release_cleanup_item(item, deleted_id) {
                 let state: String = self
                     .db
                     .lock()
@@ -702,24 +716,32 @@ impl Workflow {
         )
     }
     pub fn release_deleted_resource(&self, resource_id: i64) -> Result<Batch, String> {
-        let resource = crate::session_resources::list(&*self.db.lock().map_err(err)?)?
-            .into_iter()
-            .find(|r| r.id == resource_id)
-            .ok_or("cleanup.stale")?;
-        if resource.reason != "deleted" {
-            return Err("cleanup.protected".into());
-        }
+        let target = claimed_deleted_target(&*self.db.lock().map_err(err)?, resource_id)?;
         let batch = self.new_cleanup_batch(
             &[(
-                resource.target.clone(),
-                resource.target.machine_id.clone(),
-                resource.target.workspace_id.clone(),
+                target.clone(),
+                target.machine_id.clone(),
+                target.workspace_id.clone(),
                 None,
             )],
             &[],
         )?;
-        self.execute_session_cleanup(&batch.id)
+        self.execute_cleanup_batch(&batch.id, Some(resource_id))
     }
+}
+
+fn claimed_deleted_target(db: &Connection, id: i64) -> Result<Target, String> {
+    let json: String = db
+        .query_row(
+            "SELECT target_json FROM session_resources
+             WHERE id=?1 AND reason='deleted' AND state='releasing'",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(err)?
+        .ok_or("cleanup.stale")?;
+    serde_json::from_str(&json).map_err(err)
 }
 
 #[tauri::command]
