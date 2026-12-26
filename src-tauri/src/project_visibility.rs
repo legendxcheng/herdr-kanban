@@ -44,6 +44,7 @@ pub fn show(db: &Connection, id: &str, explicit: bool) -> Result<(), String> {
         [],
     )
     .map_err(|e| e.to_string())?;
+    crate::sidebar_order::show(db, id)?;
     Ok(())
 }
 

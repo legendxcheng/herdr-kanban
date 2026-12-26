@@ -2,7 +2,7 @@ import { useCurrentEditor } from "@tiptap/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as api from "./api";
-import type { FileEntry, SkillEntry } from "./types";
+import type { FileEntry, SkillEntry, SkillDiagnostic } from "./types";
 import { errorText, tr, useLocale } from "./i18n";
 import "./mentionSearch.css";
 
@@ -32,6 +32,7 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
+  const [diagnostics, setDiagnostics] = useState<SkillDiagnostic[]>([]);
   const [attempt, setAttempt] = useState(0);
   const refreshNext = useRef(false);
 
@@ -87,7 +88,7 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
       window.removeEventListener("resize", positionAtCursor);
       window.removeEventListener("scroll", positionAtCursor, true);
     };
-  }, [editor, open, items, status, error, locale]);
+  }, [editor, open, items, status, error, diagnostics, locale]);
 
   // Watch editor selection for trigger chars
   useEffect(() => {
@@ -120,6 +121,7 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
   useEffect(() => {
     setItems([]);
     setIndex(0);
+    setDiagnostics([]);
     if (!open) return;
     setStatus("loading");
     setError("");
@@ -130,6 +132,7 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
       refreshNext.current = false;
       try {
         let suggestions: Suggestion[] = [];
+        let searchDiagnostics: SkillDiagnostic[] = [];
         if (kind === "file") {
           if (!rootPath.trim()) throw new Error("mention.directory_required");
           const files = await api.searchFiles(rootPath, query, projectId, refresh);
@@ -139,7 +142,8 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
             ref: f.abs_path,
           }));
         } else {
-          const skills = await api.searchSkills(rootPath, query, projectId, refresh);
+          const { skills, diagnostics } = await api.searchSkills(rootPath, query, projectId, refresh);
+          searchDiagnostics = diagnostics;
           suggestions = skills.map((s: SkillEntry) => ({
             kind: "skill" as const,
             label: s.name,
@@ -149,6 +153,7 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
         }
         if (!cancelled) {
           setItems(suggestions);
+          setDiagnostics(searchDiagnostics);
           setIndex(0);
           setStatus("ready");
         }
@@ -228,7 +233,7 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
   return createPortal(
     <div ref={boxRef} className="mention-popover" style={position}>
       {status === "loading" && <div className="mention-feedback" role="status">{tr(projectId ? "mention.searching_remote" : "mention.searching")}</div>}
-      {status === "ready" && items.length === 0 && <div className="mention-feedback" role="status">{tr(kind === "file" ? "mention.no_files" : "mention.no_skills")}</div>}
+      {status === "ready" && items.length === 0 && diagnostics.length === 0 && <div className="mention-feedback" role="status">{tr(kind === "file" ? "mention.no_files" : "mention.no_skills")}</div>}
       {status === "error" && <div className="mention-feedback">
         <div role="alert"><strong>{tr("mention.failed")}</strong><div className="mention-error">{errorText(error)}</div></div>
         <button type="button" className="btn-secondary" onMouseDown={e => e.preventDefault()} onClick={() => { refreshNext.current = true; setAttempt(value => value + 1); editor?.view.focus(); }}>{tr("mention.retry")}</button>
@@ -249,7 +254,17 @@ export function MentionPopover({ rootPath, projectId }: { rootPath: string; proj
           </span>
         </div>
       ))}
-      {projectId && status === "ready" && <div className="mention-refresh">
+      {status === "ready" && diagnostics.length > 0 && <div className="mention-feedback mention-diagnostics" role="status">
+        <strong>{tr("mention.skills_incomplete")}</strong>
+        <div>{tr("mention.skills_incomplete_hint")}</div>
+        <details onToggle={() => window.dispatchEvent(new Event("resize"))}>
+          <summary>{tr("mention.skill_details")}</summary>
+          {diagnostics.map((diagnostic, i) => <div className="mention-error" key={`${diagnostic.path}:${i}`}>
+            <div>{diagnostic.path}</div><div>{errorText(diagnostic.message)}</div>
+          </div>)}
+        </details>
+      </div>}
+      {(projectId || kind === "skill") && status === "ready" && <div className="mention-refresh">
         <button type="button" className="btn-secondary" onMouseDown={e => e.preventDefault()} onClick={() => {
           refreshNext.current = true; setAttempt(value => value + 1); editor?.view.focus();
         }}>{tr("mention.refresh")}</button>

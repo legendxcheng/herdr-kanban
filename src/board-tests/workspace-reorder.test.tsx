@@ -77,7 +77,7 @@ it("请求超时后按实际顺序恢复，不重新发送移动", async () => {
   });
   render(<App />); await waitFor(() => expect(row(third.id).getAttribute("draggable")).toBe("true"));
   drag(third.id, project.id);
-  await screen.findByText(/顺序调整未确认/);
+  await screen.findByText(/顺序保存未确认/);
   await waitFor(() => expect(names()).toEqual([third.name, project.name, second.name]));
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "move_project")).toHaveLength(1);
 });
@@ -96,7 +96,7 @@ it("迟到的刷新不覆盖新顺序，保存中阻止重复拖动，拖动后�
   const old = snapshot();
   fireEvent(window, new Event("focus")); await act(async () => {});
   drag(third.id, project.id);
-  await screen.findByText("正在同步工作空间顺序…");
+  await screen.findByText("正在保存 Workspace 顺序…");
   expect(row(third.id).getAttribute("draggable")).toBe("false");
   fireEvent.click(row(third.id).querySelector(".project-row")!);
   expect(document.querySelector('.project-row[aria-current="page"]')?.textContent).toContain(project.name);

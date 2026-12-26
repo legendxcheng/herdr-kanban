@@ -21,7 +21,7 @@ it.each(["pending", "unknown", "failed"])("%s 卡片的提示词入口打开只�
   expect(within(dialog).getByRole("textbox", { name: "提示词" }).getAttribute("contenteditable")).toBe("false");
   expect(within(dialog).getByText("请修复拖放派发")).toBeTruthy();
   expect(within(dialog).queryByRole("button", { name: "保存" })).toBeNull();
-  expect(vi.mocked(invoke).mock.calls.some(([command]) => ["update_task", "start_task", "dispatch_to_herdr", "codex_model_catalog"].includes(command))).toBe(false);
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => ["update_task", "start_task", "dispatch_to_herdr", "agent_model_catalog"].includes(command))).toBe(false);
 });
 
 it("未决卡片折叠恢复操作但保留可用提示词入口，展开和恢复不触发选卡", () => {
@@ -42,7 +42,7 @@ it("未决卡片折叠恢复操作但保留可用提示词入口，展开和恢�
 
 it("模型详情可展开并收起，操作不切换当前终端", () => {
   board.storedTask.status = "in_progress";
-  board.storedTask.codex_settings = { model: "test-model", effort: "high" };
+  board.storedTask.agent_settings = { model: "test-model", effort: "high" };
   const { onSelect } = renderCard();
   const details = screen.getByRole("button", { name: "任务详情" });
   expect(details.getAttribute("aria-expanded")).toBe("false");

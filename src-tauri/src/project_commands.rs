@@ -95,6 +95,24 @@ async fn run<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub fn sidebar_project_order(db: State<'_, crate::commands::DbState>) -> Result<Vec<String>, String> {
+    crate::sidebar_order::list(&*db.0.lock().map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+pub fn move_sidebar_project(
+    db: State<'_, crate::commands::DbState>,
+    project_id: String,
+    before_project_id: Option<String>,
+) -> Result<Vec<String>, String> {
+    crate::sidebar_order::move_project(
+        &*db.0.lock().map_err(|e| e.to_string())?,
+        &project_id,
+        before_project_id.as_deref(),
+    )
+}
+
+#[tauri::command]
 pub async fn sync_projects(
     service: State<'_, Arc<ProjectService>>,
     machine_id: Option<String>,

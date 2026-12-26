@@ -3,7 +3,7 @@ use crate::{
     file_search::{self, FileEntry},
     machines::Machine,
     search_connection::Connection,
-    skill_discovery::{self, SkillEntry},
+    skill_discovery::{self, SkillSearchResult},
 };
 use serde_json::{Value, json};
 use std::{
@@ -87,7 +87,7 @@ impl<T> Cache<T> {
 #[derive(Default)]
 pub struct Search {
     files: Cache<Vec<FileEntry>>,
-    skills: Cache<Vec<SkillEntry>>,
+    skills: Cache<SkillSearchResult>,
     remotes: crate::search_connection::pool::Pool,
     stop: AtomicBool,
 }
@@ -212,9 +212,9 @@ impl Search {
         root: &str,
         query: &str,
         refresh: bool,
-    ) -> Result<Vec<SkillEntry>, String> {
+    ) -> Result<SkillSearchResult, String> {
         let Some(machine) = target(db, project, root)? else {
-            return skill_discovery::search_skills(query.into(), Some(root.into()));
+            return Ok(skill_discovery::index(Some(root)).matching(query));
         };
         let key = json!([identity(&machine), project, root]).to_string();
         let skills = self.skills.get(key, refresh, || {
@@ -225,7 +225,7 @@ impl Search {
             )?)
             .map_err(|_| "machine.invalid_response".to_string())
         })?;
-        Ok(skill_discovery::filter(&skills, query))
+        Ok(skills.matching(query))
     }
 }
 

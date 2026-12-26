@@ -2,19 +2,40 @@
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SkillEntry {
     pub name: String,
     pub description: String,
     pub skill_md_path: String,
 }
 
-/// Discover project skills before user skills. Missing roots are optional.
-pub fn search_skills(query: String, root_path: Option<String>) -> Result<Vec<SkillEntry>, String> {
-    Ok(filter(&index(root_path.as_deref()), &query))
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SkillDiagnostic {
+    pub path: String,
+    pub message: String,
 }
 
-pub fn index(root_path: Option<&str>) -> Vec<SkillEntry> {
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SkillSearchResult {
+    pub skills: Vec<SkillEntry>,
+    pub diagnostics: Vec<SkillDiagnostic>,
+}
+
+impl SkillSearchResult {
+    pub fn matching(&self, query: &str) -> Self {
+        Self {
+            skills: filter(&self.skills, query),
+            diagnostics: self.diagnostics.clone(),
+        }
+    }
+}
+
+/// Discover project skills before user skills. Missing roots are optional.
+pub fn search_skills(query: String, root_path: Option<String>) -> Result<Vec<SkillEntry>, String> {
+    Ok(index(root_path.as_deref()).matching(&query).skills)
+}
+
+pub fn index(root_path: Option<&str>) -> SkillSearchResult {
     let home = std::env::var("USERPROFILE")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -23,13 +44,14 @@ pub fn index(root_path: Option<&str>) -> Vec<SkillEntry> {
                 .ok()
                 .filter(|value| !value.trim().is_empty())
         });
-    discover_in(
+    let skills = discover_in(
         root_path
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .map(Path::new),
         home.as_deref().map(Path::new),
-    )
+    );
+    SkillSearchResult { skills, diagnostics: Vec::new() }
 }
 
 #[cfg(test)]

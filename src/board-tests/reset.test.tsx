@@ -23,7 +23,7 @@ function mockReset() {
   vi.mocked(invoke).mockImplementation(async (cmd, args, options) => {
     if (cmd === "reset_task") {
       board.storedTask = { ...board.storedTask, status: "todo", execution_epoch: 1, flow: null, binding: null,
-        cleanup_required: false, codex_settings_editable: true, dispatched_at: null, dispatched_to: null, prompt_snapshot: null };
+        cleanup_required: false, agent_settings_editable: true, dispatched_at: null, dispatched_to: null, prompt_snapshot: null };
       return { ...board.storedTask };
     }
     if (cmd === "board_tasks") return [{ ...board.storedTask }];

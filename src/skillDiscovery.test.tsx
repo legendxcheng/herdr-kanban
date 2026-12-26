@@ -16,10 +16,10 @@ it("searches with project context and saves a selectable native skill reference"
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     expect(command).toBe("search_skills");
     const input = args as { rootPath: string; query: string };
-    return input.rootPath === "E:/ContextSwitcher" && input.query === "kanban-dev" ? [{
+    return { skills: input.rootPath === "E:/ContextSwitcher" && input.query === "kanban-dev" ? [{
       name: "kanban-dev", description: "项目技能",
       skill_md_path: "E:/ContextSwitcher/.agents/skills/kanban-dev/SKILL.md",
-    }] : [];
+    }] : [], diagnostics: [] };
   });
   const editor = new Editor({
     extensions: [StarterKit, MentionNode],

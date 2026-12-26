@@ -2,6 +2,8 @@
 
 更新日期：2026-12-26。SQLite 读取优化（GitHub #61–#65）。schema 25 保留未决派发唯一约束，新增派发历史复合索引、两类未知操作和删除资源的部分索引。后台核验改从未知操作定位任务，删除资源清理按批领取并复核归属。隔离大库、桌面数据与验证限制见[SQLite 读取验收](docs/verification/2026-12-26-sqlite-reads.md)。
 
+2026-12-26 构建核对。补齐 schema 21 侧栏顺序模块及已注册的两个命令，任务设置统一使用 Agent 接口。技能搜索按已声明的 `SkillSearchResult` 返回候选与诊断字段。本次 main 构建保留原有目录扫描逻辑，本机诊断列表为空，未包含工作区的技能链接遍历、侧栏交互改版及 SSH 转发改动。隔离源码验证通过前端生产构建、354 项前端测试和 459 项 Rust 库测试，45 项按原配置跳过。
+
 更新日期：2026-12-11（Claude Code 支持完成打包，commit `00c65d0`）。在 schema 23/24 基础上完成 tickets 3–7：`prepare_claude_session` 负责 `--kind claude` 启动与 `--session-id` 预置；两道对话框（工作目录信任 / Bypass 权限）白名单自动应答（三重校验模式）；`herdr agent prompt` 提交路径；`claude_receipt.rs` 读 `~/.claude/projects/` JSONL 做回执；按 kind 分叉的设置/目录（Codex 保持原路径，Claude 走静态别名白名单）；前端 `AgentSettingsSelect` 组件与任务新建时的 Agent 类型下拉。453 Rust 测试通过，358 前端测试，真实链路验收通过。打包：`Herdr-Kanban-0.1.0-windows-x64-setup.exe`，SHA256: `83496d4b6f2bd61f7a42d86b263ef5e2bb7208b8210b1c6541cae8e0f1aa2a1b`。
 
 交付更新（2026-11-25，技能链接修复重新打包）：`build_kanban.bat -NoPause -NoOpen` 成功生成 Windows x64 NSIS 安装包，采用当前工作区完整源码快照，包含既有 Workspace 排序等未提交改动。273 个源码及构建配置文件与快照哈希一致；正式 Release helper 可发现隔离正常软链接，Stone 原目录在本次进程环境下仍返回 Windows 448 并附带具体路径。安装包 `release/kanban/0.1.0/Herdr-Kanban-0.1.0-windows-x64-setup.exe` 为 5,171,245 字节，SHA-256 `08e2675ec421f3b59684cdcc4ff85d63f88d5a5929d5ea95492318c696177bf3`，与原始 NSIS 产物及校验文件一致。构建日志、来源和产物记录位于 `release/kanban/logs/`，共同标识为 `20261125-082602`（构建日志进程后缀 `50688`）。未安装，独立桌面启动后的效果待用户验证；详见[技能链接验证](docs/verification/2026-11-25-skill-links.md)。
