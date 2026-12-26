@@ -7,6 +7,7 @@ struct Fake {
     targets: Mutex<Vec<Target>>,
     closed: Mutex<Vec<String>>,
     uncertain: Mutex<bool>,
+    reject_close: Mutex<bool>,
     retain: Mutex<bool>,
     verify_block: Mutex<Option<Arc<(std::sync::Barrier, std::sync::Barrier)>>>,
     outside_kanban: Mutex<std::collections::HashSet<String>>,
@@ -74,6 +75,9 @@ impl Herdr for Fake {
             uncertain: false,
         })?;
         self.closed.lock().unwrap().push(r.target.pane_id.clone());
+        if *self.reject_close.lock().unwrap() {
+            return Err(SendError { message: "close rejected".into(), uncertain: false });
+        }
         if !*self.retain.lock().unwrap() {
             self.targets
                 .lock()
@@ -122,7 +126,11 @@ fn fixture() -> (Workflow, Arc<Fake>) {
     )
 }
 fn bind(app: &Workflow, t: &Target) {
-    app.db.lock().unwrap().execute("INSERT INTO task_bindings(task_id,machine_id,session,pane_id,target_json,state) VALUES('t','local','default',?1,?2,'valid')",params![t.pane_id,serde_json::to_string(t).unwrap()]).unwrap();
+    bind_on(&app.db.lock().unwrap(), t);
+}
+
+fn bind_on(db: &Connection, t: &Target) {
+    db.execute("INSERT INTO task_bindings(task_id,machine_id,session,pane_id,target_json,state) VALUES('t','local','default',?1,?2,'valid')",params![t.pane_id,serde_json::to_string(t).unwrap()]).unwrap();
 }
 #[test]
 fn global_confirmation_closes_unbound_agents_and_shells_but_preserves_inprogress() {
@@ -307,12 +315,7 @@ fn automatic_cleanup_rechecks_deleted_ownership_at_close() {
     *fake.before_close.lock().unwrap() = Some(Box::new(move || {
         let db = db.lock().unwrap();
         db.execute("UPDATE tasks SET status='todo'", []).unwrap();
-        db.execute(
-            "INSERT INTO task_bindings(task_id,session,pane_id,target_json,state)
-            VALUES('t','default',?1,?2,'valid')",
-            params![t.pane_id, serde_json::to_string(&t).unwrap()],
-        )
-        .unwrap();
+        bind_on(&db, &t);
     }));
     crate::session_resources::drain_deleted(&app).unwrap();
     assert!(fake.closed.lock().unwrap().is_empty());
@@ -346,15 +349,104 @@ fn rebinding_a_claimed_resource_revokes_deleted_card_cleanup() {
 }
 
 #[test]
+fn deleted_workers_compete_for_a_single_close() {
+    let (app, fake) = fixture();
+    let t = target("race");
+    crate::session_resources::record(&app.db.lock().unwrap(), "gone", &t, "deleted").unwrap();
+    fake.targets.lock().unwrap().push(t);
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                ready.wait();
+                crate::session_resources::drain_deleted(&app).unwrap();
+            });
+        }
+    });
+    assert_eq!(*fake.closed.lock().unwrap(), ["race"]);
+}
+
+#[test]
+fn deleted_worker_retries_busy_but_preserves_failed_and_unknown_after_reopen() {
+    for (uncertain, expected) in [(true, "unknown"), (false, "failed")] {
+        let (app, fake) = fixture();
+        let t = target("busy");
+        let path = std::env::temp_dir().join(format!("cleanup-{}.db", uuid::Uuid::new_v4()));
+        {
+            let db = app.db.lock().unwrap();
+            crate::session_resources::record(&db, "gone", &t, "deleted").unwrap();
+            db.execute(
+                "INSERT INTO lifecycle_operations(id,task_id,kind,state,target_json,created_at)
+                 VALUES('op','gone','start','succeeded',?1,'then')",
+                [serde_json::to_string(&t).unwrap()],
+            )
+            .unwrap();
+        }
+        fake.targets.lock().unwrap().push(t);
+        let guard = crate::session_activity::enter(&app, "gone");
+        crate::session_resources::drain_deleted(&app).unwrap();
+        assert_eq!(
+            crate::session_resources::list(&app.db.lock().unwrap()).unwrap()[0].state,
+            "tracked"
+        );
+        assert!(fake.closed.lock().unwrap().is_empty());
+        drop(guard);
+        *fake.uncertain.lock().unwrap() = uncertain;
+        *fake.reject_close.lock().unwrap() = !uncertain;
+        *fake.retain.lock().unwrap() = true;
+        crate::session_resources::drain_deleted(&app).unwrap();
+        app.db
+            .lock()
+            .unwrap()
+            .execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])
+            .unwrap();
+        drop(app);
+        let db = Connection::open(&path).unwrap();
+        crate::db::init(&db).unwrap();
+        crate::db::recover_interrupted(&db).unwrap();
+        let reopened = Workflow {
+            db: Arc::new(Mutex::new(db)),
+            herdr: fake.clone(),
+        };
+        crate::session_resources::drain_deleted(&reopened).unwrap();
+        let resources = crate::session_resources::list(&reopened.db.lock().unwrap()).unwrap();
+        assert_eq!(resources[0].state, expected);
+        assert_eq!(*fake.closed.lock().unwrap(), ["busy"]);
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn deleted_worker_bounds_the_full_cost_of_one_close() {
+    use crate::db::read_cost_tests::{WorkMeter, assert_bounded};
+    let measure = |unrelated| {
+        let (app, fake) = fixture();
+        let t = target("one");
+        let work = {
+            let db = app.db.lock().unwrap();
+            crate::session_resources::record(&db, "gone", &t, "deleted").unwrap();
+            for i in 0..unrelated {
+                crate::session_resources::record(&db, "", &target(&format!("other{i}")), "history")
+                    .unwrap();
+            }
+            WorkMeter::new(&db)
+        };
+        fake.targets.lock().unwrap().push(t);
+        let cost = work.measure(|| crate::session_resources::drain_deleted(&app).unwrap());
+        assert_eq!(*fake.closed.lock().unwrap(), ["one"]);
+        cost
+    };
+    assert_bounded(measure(0), measure(1000));
+}
+
+#[test]
 fn deleted_worker_skips_unrelated_resources_and_drains_sixteen_at_a_time() {
     let (app, fake) = fixture();
-    let work = crate::db::read_cost_tests::count_work(&app.db.lock().unwrap());
-    let drain = || {
-        work.store(0, std::sync::atomic::Ordering::Relaxed);
-        crate::session_resources::drain_deleted(&app).unwrap();
-        work.load(std::sync::atomic::Ordering::Relaxed)
-    };
-    let empty = drain();
+    use crate::db::read_cost_tests::{WorkMeter, assert_bounded};
+    let work = WorkMeter::new(&app.db.lock().unwrap());
+    let drain = || crate::session_resources::drain_deleted(&app).unwrap();
+    let empty = work.measure(drain);
     {
         let db = app.db.lock().unwrap();
         for i in 0..300 {
@@ -362,11 +454,7 @@ fn deleted_worker_skips_unrelated_resources_and_drains_sixteen_at_a_time() {
                 .unwrap();
         }
     }
-    let idle = drain();
-    assert!(
-        idle <= empty + 10,
-        "hundreds of VM steps: {empty} -> {idle}"
-    );
+    assert_bounded(empty, work.measure(drain));
     for i in 0..17 {
         let t = target(&format!("deleted{i}"));
         crate::session_resources::record(&app.db.lock().unwrap(), "gone", &t, "deleted").unwrap();

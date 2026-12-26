@@ -1,6 +1,5 @@
 use super::*;
-use crate::db::read_cost_tests::{add_history, count_work};
-use std::sync::atomic::Ordering;
+use crate::db::read_cost_tests::{WorkMeter, add_history, assert_bounded};
 
 #[test]
 fn overlapping_unknown_records_schedule_one_current_recovery() {
@@ -30,13 +29,9 @@ fn overlapping_unknown_records_schedule_one_current_recovery() {
 fn idle_recovery_does_not_walk_unrelated_tasks_or_dispatches() {
     let (app, _) = fixture();
     let app = Arc::new(app);
-    let work = count_work(&app.db.lock().unwrap());
+    let work = WorkMeter::new(&app.db.lock().unwrap());
     let recovery = crate::task_recovery::Recovery::new(app.clone(), Arc::new(|_| {}));
-    let poll = |now| {
-        work.store(0, Ordering::Relaxed);
-        assert!(recovery.poll(now).unwrap().is_empty());
-        work.load(Ordering::Relaxed)
-    };
+    let poll = |now| work.measure(|| assert!(recovery.poll(now).unwrap().is_empty()));
     let small = poll(0);
     {
         let db = app.db.lock().unwrap();
@@ -49,9 +44,5 @@ fn idle_recovery_does_not_walk_unrelated_tasks_or_dispatches() {
         )
         .unwrap();
     }
-    let large = poll(500);
-    assert!(
-        large <= small + 10,
-        "hundreds of VM steps: {small} -> {large}"
-    );
+    assert_bounded(small, poll(500));
 }
